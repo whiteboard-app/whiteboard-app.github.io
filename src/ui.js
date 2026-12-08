@@ -9,7 +9,7 @@ import { toSVG, fromSVG, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js
 import { imagePDF, rgbOf, pageSize } from './pdf.js';
 import { toScreen, toWorld } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js';
-import { Replica, cmp } from './sync.js';
+import { Replica, cmp, validVersion } from './sync.js';
 import { Session } from './session.js';
 import { RelayTransport, TabTransport, both } from './net.js';
 import { relayFor, GITHUB_APP } from './config.js';
@@ -44,6 +44,7 @@ let opening = Promise.resolve();
 /** this page's name in version stamps and among the peers: new for every page load */
 const PEER = newId();
 const NAME = 'whiteboard:name';
+const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
 /** @type {Replica} */ let replica = new Replica(PEER);
 /** @type {Session | null} */ let session = null;
 /** @type {RelayTransport | null} */ let relay = null;
@@ -168,10 +169,9 @@ async function openBoard(id) {
   if (!m) { m = newMeta(id); await store.putBoard(m); }
   const items = [];
   const versions = new Map(), tombs = new Map();
-  const stamp = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && typeof v[1] === 'string';
   for (const r of await store.loadItems(id)) {
-    if (r.del) { if (stamp(r.v)) tombs.set(r.id, r.v); continue; }
-    try { items.push(makeItem(r)); if (stamp(r.v)) versions.set(r.id, r.v); } catch { /* a record this version cannot read */ }
+    if (r.del) { if (validVersion(r.v)) tombs.set(r.id, r.v); continue; }
+    try { items.push(makeItem(r)); if (validVersion(r.v)) versions.set(r.id, r.v); } catch { /* a record this version cannot read */ }
   }
   const board = new Board(items);
   unhook?.();
@@ -179,11 +179,13 @@ async function openBoard(id) {
   disconnect();
   meta = m;
   replica = new Replica(PEER, { versions, tombs });
-  if (m.nameV) replica.see(m.nameV);
+  if (validVersion(m.nameV)) replica.see(m.nameV);
   unhook = board.onChange((change) => {
     const box = changeBounds(change);
     if (box) renderer.invalidate(box);
-    if (!change.remote) session?.changed(replica.local(change));
+    // stamped even with no session (a password board still locked), so that the change wins
+    // over the old copies once it is connected
+    if (!change.remote) { const entries = replica.local(change); session?.changed(entries); }
     else fetchMissing(change.added);
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
@@ -301,10 +303,35 @@ function colorFor(peer) {
 
 const readOnly = () => !!(meta?.share && !meta.share.d);
 
+/**
+ * Save a board's record with its share (or without one): any other save keeps the share the
+ * store has, so that a tab that has not seen the board shared cannot unshare it. The other
+ * tabs are told, and take the new keys.
+ */
+async function saveShare(m) {
+  await store.putBoard({ ...m }, true);
+  try { localStorage.setItem(SHARED, JSON.stringify([m.id, Date.now()])); } catch { /* no storage: the other tabs learn on reload */ }
+}
+
+/** Another tab shared this board, stopped sharing it, or gave its password. */
+async function shareChanged(e) {
+  if (e.key !== SHARED || !meta) return;
+  let id;
+  try { [id] = JSON.parse(e.newValue); } catch { return; }
+  if (id !== meta.id) return;
+  const m = await store.getBoard(id);
+  if (!m || meta?.id !== id) return;
+  if (m.share) meta.share = m.share; else delete meta.share;
+  await connect();
+}
+
 /** Connect this board: to the other tabs always, to the relay when it is shared. */
 async function connect() {
   disconnect();
   const m = meta;
+  // a view link stays read-only even while its password has not been given
+  editor.board.readOnly = readOnly();
+  applyReadOnly();
   const keys = {};
   if (m.share) {
     try {
@@ -320,17 +347,21 @@ async function connect() {
     }
   }
   if (meta !== m) return; // another board was opened meanwhile
-  editor.board.readOnly = readOnly();
-  applyReadOnly();
   const tab = new TabTransport(`whiteboard:${m.id}`);
   relay = m.share ? new RelayTransport(`${relayFor(location)}/room/${m.id}`) : null;
   transport = both(tab, relay);
+  // what a session gets after it was closed (another board opened) is not this board's
+  const current = () => session === s;
   const s = new Session({
     peer: PEER, name: myName(), transport, ...keys,
     snapshot: () => replica.snapshot(editor.board.all()),
-    apply: (entries) => { const { removed, added } = replica.remote(entries); editor.board.applyRemote(removed, added); },
+    apply: (entries) => {
+      if (!current()) return;
+      const { removed, added } = replica.remote(entries);
+      editor.board.applyRemote(removed, added);
+    },
     title: () => [meta.name, meta.nameV ?? [0, '']],
-    onTitle: takeTitle,
+    onTitle: (t) => { if (current()) takeTitle(t); },
     getAsset: async (id) => {
       const b = await store.getAsset(id);
       return b ? { type: b.type, bytes: new Uint8Array(await b.arrayBuffer()) } : null;
@@ -339,13 +370,16 @@ async function connect() {
       await store.putAsset({ id, blob: new Blob([bytes], { type }) });
       renderer.forgetBitmap(id);
     },
-    onPeers: () => { prunePeers(); updateShare(); },
-    onAwareness,
+    onPeers: () => { if (current()) { prunePeers(); updateShare(); } },
+    onAwareness: (peer, aw) => { if (current()) onAwareness(peer, aw); },
     onTrouble: (what) => {
-      if (what !== 'unreadable') { console.warn('sharing:', what); return; }
+      if (what !== 'unreadable' || !current()) { console.warn('sharing:', what); return; }
+      // a password that passed the board's check is right: what cannot be read is someone
+      // else's (an older share, another tab), not a reason to ask for the password again
+      if (m.share?.check) { console.warn('sharing: a message that cannot be read'); return; }
       if (m.share?.password) {
         delete m.share.pwKey;
-        store.putBoard({ ...m }).catch(saveFailed);
+        saveShare(m).catch(saveFailed);
         toast('That password does not open this board.', 6000);
         connect();
       } else toast('The others\' messages cannot be read here: is the link complete?', 8000);
@@ -357,6 +391,7 @@ async function connect() {
     relay.onstatus = updateShare;
   }
   s.start();
+  fetchMissing(editor.board.all()); // pictures that did not come before
   updateShare();
 }
 
@@ -384,7 +419,7 @@ async function joinFromLink(id, share) {
     ...(share.edit ? { d: share.edit } : same && m.share.d ? { d: m.share.d } : {}),
     ...(same && m.share.pwKey ? { pwKey: m.share.pwKey } : {}),
   };
-  await store.putBoard(m);
+  await saveShare(m);
   history.replaceState(null, '', hashFor(id));
   if (meta?.id === id) { meta.share = m.share; await connect(); return; }
   await openBoard(id);
@@ -411,7 +446,7 @@ async function submitPassword() {
     meta.share.pwKey = key;
   } finally { $('pwOpen').disabled = false; }
   $('pwDialog').close();
-  await store.putBoard({ ...meta });
+  await saveShare(meta);
   connect();
 }
 
@@ -430,7 +465,7 @@ async function startSharing() {
   else meta.share.key = s.key;
   // this board's name wins over "Shared board" in the browsers that join
   meta.nameV = replica.tick();
-  await store.putBoard({ ...meta });
+  await saveShare(meta);
   $('sharePassword').value = '';
   await connect();
   copyLink(true);
@@ -445,7 +480,7 @@ async function stopSharing() {
   if (!confirm(q)) return;
   delete meta.share;
   editor.board.readOnly = false;
-  await store.putBoard({ ...meta });
+  await saveShare(meta);
   await connect();
 }
 
@@ -464,7 +499,7 @@ async function copyLink(edit) {
 }
 
 function takeTitle([name, v]) {
-  if (!meta || cmp(v, meta.nameV ?? [0, '']) <= 0) return;
+  if (!meta || !replica.accepts(v) || cmp(v, meta.nameV ?? [0, '']) <= 0) return;
   meta.name = name;
   meta.nameV = v;
   replica.see(v);
@@ -474,9 +509,9 @@ function takeTitle([name, v]) {
 
 /** Ask the others for the pictures among `items` this browser does not have. */
 async function fetchMissing(items) {
-  const want = [];
-  for (const it of items) if (it.kind === 'image' && !(await store.getAsset(it.asset))) want.push(it.asset);
-  if (want.length) session?.want(want);
+  const s = session, want = [];
+  for (const it of items) if (it.kind === 'image' && !want.includes(it.asset) && !(await store.getAsset(it.asset))) want.push(it.asset);
+  if (want.length && session === s) s?.want(want);
 }
 
 // what the others point at
@@ -1599,6 +1634,7 @@ export function start() {
   $('ghOpenRepo').addEventListener('change', listGitHubFiles);
   auth.onchange = () => { useCredentials().catch(() => {}).finally(updateGitHub); };
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
+  addEventListener('storage', shareChanged);
   $('shareStart').addEventListener('click', startSharing);
   $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });
   $('copyEdit').addEventListener('click', () => copyLink(true));

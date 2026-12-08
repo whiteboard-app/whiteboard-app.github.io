@@ -71,10 +71,24 @@ export async function loadItems(id) {
   return rows.map(({ b, ...it }) => it);
 }
 
-/** @param {BoardMeta} meta */
-export async function putBoard(meta) {
+/**
+ * Put a board's record. Its `share` is kept as stored unless `withShare`: another tab may have
+ * shared the board (or stopped) since this one read it, and must not lose its keys.
+ */
+function putMeta(boards, meta, withShare) {
+  if (withShare) { boards.put(meta); return; }
+  const req = boards.get(meta.id);
+  req.onsuccess = () => {
+    const { share, ...rest } = meta;
+    const stored = req.result?.share;
+    boards.put(stored ? { ...rest, share: stored } : rest);
+  };
+}
+
+/** @param {BoardMeta} meta  @param {boolean} [withShare]  its `share` too (see putMeta) */
+export async function putBoard(meta, withShare = false) {
   const tx = (await db()).transaction('boards', 'readwrite');
-  tx.objectStore('boards').put(meta);
+  putMeta(tx.objectStore('boards'), meta, withShare);
   return done(tx);
 }
 
@@ -88,7 +102,7 @@ export async function saveChange(meta, removedIds, records) {
   const items = tx.objectStore('items');
   for (const id of removedIds) items.delete([meta.id, id]);
   for (const r of records) items.put({ ...r, b: meta.id });
-  tx.objectStore('boards').put(meta);
+  putMeta(tx.objectStore('boards'), meta, false);
   return done(tx);
 }
 
