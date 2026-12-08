@@ -76,11 +76,12 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
   for (const it of drawOrder(items)) {
     if (it.kind === 'image') {
-      if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)}) scale(${num(it.w)} ${num(it.h)})"/>`);
+      if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)})${it.rot ? ` rotate(${num(it.rot)})` : ''} scale(${num(it.w)} ${num(it.h)})"/>`);
       continue;
     }
     if (it.kind === 'text') {
-      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
+      const turn = it.rot ? ` transform="rotate(${num(it.rot)} ${num(it.x)} ${num(it.y)})"` : '';
+      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
       continue;
     }
     const hl = it.tool === 'highlighter';
@@ -101,18 +102,18 @@ export function readItem(raw, z) {
   if (!raw || typeof raw !== 'object') return null;
   const kind = raw.kind ?? 'stroke';
   if (kind === 'text') {
-    const { x, y, text, size, color, w, h } = raw;
-    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || w < 0 || h < 0) return null;
+    const { x, y, text, size, color, w, h, rot = 0 } = raw;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || w < 0 || h < 0 || !finite(rot)) return null;
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return null;
     if (typeof size !== 'number' || !(size > 0 && size <= 10000)) return null;
     if (typeof color !== 'string' || !HEX.test(color)) return null;
-    return makeText({ x, y, text, size, color: color.toLowerCase(), w, h, z });
+    return makeText({ x, y, text, size, color: color.toLowerCase(), w, h, rot, z });
   }
   if (kind === 'image') {
-    const { x, y, w, h, asset } = raw;
-    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0) || !(h > 0)) return null;
+    const { x, y, w, h, asset, rot = 0 } = raw;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0) || !(h > 0) || !finite(rot)) return null;
     if (typeof asset !== 'string' || !ASSET.test(asset)) return null;
-    return makeImage({ x, y, w, h, asset, z });
+    return makeImage({ x, y, w, h, asset, rot, z });
   }
   if (kind !== 'stroke') return null;
   const { tool, color, size, pts } = raw;

@@ -151,15 +151,15 @@ export class Renderer {
   /** Draw a picture item (a grey box while it loads, a crossed one if it is missing). */
   drawImageItem(ctx, it) {
     const bmp = this.bitmap(it.asset);
-    if (bmp) { ctx.drawImage(bmp, it.x, it.y, it.w, it.h); return; }
+    if (bmp) { ctx.drawImage(bmp, 0, 0, it.w, it.h); return; }
     ctx.fillStyle = '#e9ecef';
-    ctx.fillRect(it.x, it.y, it.w, it.h);
+    ctx.fillRect(0, 0, it.w, it.h);
     if (this.bitmaps.get(it.asset)?.state === 'missing') {
       ctx.strokeStyle = '#adb5bd';
       ctx.lineWidth = Math.max(it.w, it.h) / 100;
       ctx.beginPath();
-      ctx.moveTo(it.x, it.y); ctx.lineTo(it.x + it.w, it.y + it.h);
-      ctx.moveTo(it.x + it.w, it.y); ctx.lineTo(it.x, it.y + it.h);
+      ctx.moveTo(0, 0); ctx.lineTo(it.w, it.h);
+      ctx.moveTo(it.w, 0); ctx.lineTo(0, it.h);
       ctx.stroke();
     }
   }
@@ -193,11 +193,17 @@ export class Renderer {
 
   /** Draw an item of the board at `scale` device pixels per world unit. */
   drawItem(ctx, it, scale) {
+    if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface); return; }
+    // text and pictures: drawn from their corner, turned about it
+    ctx.save();
+    ctx.translate(it.x, it.y);
+    if (it.rot) ctx.rotate((it.rot * Math.PI) / 180);
     if (it.kind === 'image') this.drawImageItem(ctx, it);
-    else if (it.kind === 'text') {
+    else {
       const img = this.textImage(it, scale);
-      if (img) ctx.drawImage(img, it.x, it.y, ...textRoom(it));
-    } else drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface);
+      if (img) ctx.drawImage(img, 0, 0, ...textRoom(it));
+    }
+    ctx.restore();
   }
 
   resize(width, height, dpr) {
@@ -363,8 +369,9 @@ export class Renderer {
     const live = this.editor.live();
     if (live.moving) {
       ctx.save();
-      const { f, tx, ty } = live.moving;
-      ctx.transform(f, 0, 0, f, tx, ty);
+      const { f, tx, ty, rot = 0 } = live.moving;
+      const r = (rot * Math.PI) / 180;
+      ctx.transform(f * Math.cos(r), f * Math.sin(r), -f * Math.sin(r), f * Math.cos(r), tx, ty);
       for (const it of drawOrder(live.moving.items)) this.drawItem(ctx, it, this.editor.camera.zoom * this.dpr * f);
       ctx.restore();
     }
@@ -385,6 +392,14 @@ export class Renderer {
       ctx.stroke(p);
       ctx.setLineDash([]);
     }
+    if (live.turning) {
+      // the selection's box and its turning handle go round with it
+      ctx.save();
+      const [cx, cy] = live.turning.centre;
+      ctx.translate(cx, cy);
+      ctx.rotate((live.turning.rot * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
     if (live.selection) {
       const pad = 5 / zoom;
       const [x0, y0, x1, y1] = live.selection;
@@ -395,6 +410,28 @@ export class Renderer {
       ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
       ctx.setLineDash([]);
     }
+    if (live.turnHandle) {
+      const [x, y, h, top] = live.turnHandle;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, y + h * 0.75);
+      ctx.strokeStyle = this.accent;
+      ctx.lineWidth = 1.25 / zoom;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, h * 0.75, 0, 2 * Math.PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.stroke();
+      // a little arrow going round
+      ctx.beginPath();
+      ctx.arc(x, y, h * 0.4, -Math.PI * 0.9, Math.PI * 0.45);
+      ctx.lineWidth = 1.25 / zoom;
+      ctx.stroke();
+    }
+    if (live.turning) ctx.restore();
+    ctx.lineWidth = 1.25 / zoom;
     if (live.eraser) {
       const [x, y, r] = live.eraser;
       ctx.beginPath();

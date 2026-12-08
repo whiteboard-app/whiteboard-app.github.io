@@ -29,8 +29,9 @@ no installation, no account; your boards stay in your browser.
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
   taken; text and pictures by their middle), then drag inside the dashed box to move them, or
-  its corner handle to resize them. A text box or a picture needs no lasso: drag it, and it
-  stays selected for its handle. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
+  its corner handle to resize them, or the round handle above it to turn them (it stops at
+  quarter turns; with `Shift`, in 15° steps). A text box or a picture needs no lasso: drag
+  it, and it stays selected for its handles. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
   copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
   everything. A colour picked while strokes or text are selected recolours them; the arrows
   that replace the widths move the selection to the front or back, or one step forward or

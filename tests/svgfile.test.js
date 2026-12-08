@@ -113,3 +113,18 @@ test('with `keep`, items keep their ids and places, where sound and unique', () 
   const bad = fromSVG(svg.replace('"aaa111"', '"../x"'), { keep: true }).items;
   assert.notEqual(bad[0].id, '../x');
 });
+
+test('turned text and pictures are drawn turned and read back so; a bad angle is refused', () => {
+  const its = [
+    makeText({ x: 10, y: 20, text: 'up', size: 24, color: '#000000', w: 30, h: 32, rot: 270, z: 1 }),
+    makeImage({ x: 0, y: 50, w: 100, h: 60, rot: 12.5, asset: A, z: 2 }),
+  ];
+  const svg = toSVG(its, {}, new Map([[A, `data:image/png;base64,${PNG}`]]));
+  assert.match(svg, /<foreignObject x="10" y="20" transform="rotate\(270 10 20\)"/);
+  assert.match(svg, /transform="translate\(0 50\) rotate\(12.5\) scale\(100 60\)"/);
+  const back = fromSVG(svg).items;
+  assert.deepEqual(back.map((it) => it.rot), [270, 12.5]);
+  const t = { kind: 'text', x: 0, y: 0, text: 'a', size: 20, color: '#000000', w: 10, h: 10 };
+  for (const rot of ['90', Infinity, null]) assert.equal(readItem({ ...t, rot }, 1), null, String(rot));
+  assert.equal(readItem({ ...t, rot: -90 }, 1).rot, 270);
+});

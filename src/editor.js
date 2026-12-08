@@ -1,14 +1,14 @@
 // The editor: tools, gestures, the selection and the camera, on top of a Board.
 //
 // It is told about the pointer in screen (CSS pixel) coordinates and turns that into strokes,
-// erasing, lasso selections, moves and resizes, text boxes to edit, the laser pointer and
+// erasing, lasso selections, moves, resizes and turns, text boxes to edit, the laser pointer and
 // panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
 // textlayer.js draw what `live()` describes, and they all listen to it.
 //
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder, covers } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
@@ -20,6 +20,8 @@ const MIN_STEP_PX = 0.75; // closer points than this (on screen) are not kept
 const STREAMLINE = 0.55; // how far a new point moves the stroke toward the pointer
 const HANDLE_PX = 9; // the resize handle's half-size on screen
 const SELECTION_PAD_PX = 5; // the selection's dashed box is this far out
+const TURN_PX = 26; // the turning handle is this far above the selection's box
+const SNAP_DEG = 4; // a turn this close to a quarter (or, with shift, a 15° step) is made exact
 const DRAG_PX = 4; // a press that moves less than this (on screen) is a click
 export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
 
@@ -29,7 +31,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 /** @typedef {import('./board.js').Item} Item */
 /**
  * @typedef {{x: number, y: number, pressure?: number, pointerType?: string, button?: number,
- *   buttons?: number, time?: number}} PointerInput  screen (CSS pixel) coordinates
+ *   buttons?: number, time?: number, shift?: boolean}} PointerInput  screen (CSS pixel) coordinates
  */
 
 export class Editor {
@@ -158,8 +160,13 @@ export class Editor {
     } else if (tool === 'lasso') {
       const box = this.selectionBox();
       const pad = SELECTION_PAD_PX / this.camera.zoom;
-      const h = HANDLE_PX / this.camera.zoom;
-      if (box && Math.abs(wx - (box[2] + pad)) <= h && Math.abs(wy - (box[3] + pad)) <= h) {
+      const handle = this.handleAt(e.x, e.y);
+      if (handle === 'turn') {
+        // the turning handle: turn about the middle of the selection
+        const c = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+        this.gesture = { kind: 'rotate', box, centre: c, from: Math.atan2(wy - c[1], wx - c[0]), rot: 0 };
+        this.#setHidden(new Set(this.selection));
+      } else if (handle === 'scale') {
         // the handle: scale about the opposite corner
         this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1 };
         this.#setHidden(new Set(this.selection));
@@ -224,6 +231,15 @@ export class Editor {
         g.f = diag > 0 ? Math.max(0.05, ((wx - g.start[0]) + (wy - g.start[1]) + diag) / diag) : 1;
         break;
       }
+      case 'rotate': {
+        const [cx, cy] = g.centre;
+        let deg = ((Math.atan2(wy - cy, wx - cx) - g.from) * 180) / Math.PI;
+        deg = ((deg % 360) + 540) % 360 - 180; // −180 … 180
+        const step = e.shift ? 15 : 90;
+        const near = Math.round(deg / step) * step;
+        g.rot = e.shift || Math.abs(deg - near) <= SNAP_DEG ? near : Math.round(deg * 10) / 10;
+        break;
+      }
       case 'laser': g.trail.pts.push(r2(wx), r2(wy)); break;
     }
     this.emit('live');
@@ -246,11 +262,11 @@ export class Editor {
       if (g.pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts: g.pts, z: this.board.nextZ() })]);
     } else if (g.kind === 'lasso') {
       this.#finishLasso(g.pts);
-    } else if (g.kind === 'move' || g.kind === 'scale') {
-      const [f, tx, ty] = this.#transformOf(g);
+    } else if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate') {
+      const [f, tx, ty, rot] = this.#transformOf(g);
       const items = this.#selected();
       this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
-      if (f !== 1 || tx || ty) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty)));
+      if (f !== 1 || tx || ty || rot) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty, rot)));
       if (g.only) this.selection = new Set();
       this.emit('selection');
     } else if (g.kind === 'laser') {
@@ -262,11 +278,35 @@ export class Editor {
   /** The gesture was taken away (the window lost the pointer): keep what was drawn. */
   pointerCancel() { this.pointerUp(null); }
 
-  /** A move or resize as p ↦ p·f + t. */
+  /** A move, resize or turn as p ↦ f·R(rot)·p + t: [f, tx, ty, rot] (rot in degrees). */
   #transformOf(g) {
-    if (g.kind === 'move') return [1, r2(g.dx), r2(g.dy)];
+    if (g.kind === 'move') return [1, r2(g.dx), r2(g.dy), 0];
+    if (g.kind === 'rotate') {
+      // about the centre c: p ↦ R(p − c) + c
+      const [cx, cy] = g.centre, r = (g.rot * Math.PI) / 180;
+      const c = Math.cos(r), s = Math.sin(r);
+      return [1, cx - (c * cx - s * cy), cy - (s * cx + c * cy), g.rot];
+    }
     const f = Math.round(g.f * 1000) / 1000;
-    return [f, r2(g.anchor[0] * (1 - f)), r2(g.anchor[1] * (1 - f))];
+    return [f, r2(g.anchor[0] * (1 - f)), r2(g.anchor[1] * (1 - f)), 0];
+  }
+
+  /** The selection's handle under screen point (x, y), if any: 'turn' or 'scale'. */
+  handleAt(x, y) {
+    const box = this.tool === 'lasso' ? this.selectionBox() : null;
+    if (!box) return null;
+    const [wx, wy] = cam.toWorld(this.camera, x, y);
+    const z = this.camera.zoom, h = HANDLE_PX / z, pad = SELECTION_PAD_PX / z;
+    const [tx, ty] = this.#turnHandle(box);
+    if (Math.hypot(wx - tx, wy - ty) <= h * 1.2) return 'turn';
+    if (Math.abs(wx - (box[2] + pad)) <= h && Math.abs(wy - (box[3] + pad)) <= h) return 'scale';
+    return null;
+  }
+
+  /** Where the turning handle of the selection's box is: above its middle. */
+  #turnHandle(box) {
+    const z = this.camera.zoom;
+    return [(box[0] + box[2]) / 2, box[1] - (SELECTION_PAD_PX + TURN_PX) / z];
   }
 
   #selected() {
@@ -339,19 +379,27 @@ export class Editor {
     const g = this.gesture;
     const z = this.camera.zoom;
     const out = {
-      stroke: null, lasso: null, moving: null, selection: null, handle: null, eraser: null,
+      stroke: null, lasso: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
       lasers: this.lasers, panning: g?.kind === 'pan',
     };
     if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.pts };
     if (g?.kind === 'lasso') out.lasso = g.pts;
     const box = this.selectionBox();
     if (box) {
-      const transforming = g?.kind === 'move' || g?.kind === 'scale';
-      const [f, tx, ty] = transforming ? this.#transformOf(g) : [1, 0, 0];
-      out.selection = [box[0] * f + tx, box[1] * f + ty, box[2] * f + tx, box[3] * f + ty];
-      if (transforming) out.moving = { items: this.#selected(), f, tx, ty };
+      const transforming = g?.kind === 'move' || g?.kind === 'scale' || g?.kind === 'rotate';
+      const [f, tx, ty, rot] = transforming ? this.#transformOf(g) : [1, 0, 0, 0];
+      if (g?.kind === 'rotate') {
+        // the box as it was, turned with the selection about its middle
+        out.selection = g.box;
+        out.turning = { centre: g.centre, rot };
+      } else out.selection = [box[0] * f + tx, box[1] * f + ty, box[2] * f + tx, box[3] * f + ty];
+      if (transforming) out.moving = { items: this.#selected(), f, tx, ty, rot };
       const pad = SELECTION_PAD_PX / z;
-      if (this.tool === 'lasso') out.handle = [out.selection[2] + pad, out.selection[3] + pad, HANDLE_PX / z];
+      if (this.tool === 'lasso') {
+        if (g?.kind !== 'rotate') out.handle = [out.selection[2] + pad, out.selection[3] + pad, HANDLE_PX / z];
+        // the turning handle, and the top of the box its stem starts from
+        out.turnHandle = [...this.#turnHandle(out.selection), HANDLE_PX / z, out.selection[1] - pad];
+      }
     }
     if ((this.tool === 'eraser' || g?.kind === 'erase') && this.pointer && g?.kind !== 'pan') {
       out.eraser = [this.pointer[0], this.pointer[1], this.eraser.size / z];
@@ -372,14 +420,14 @@ export class Editor {
     const [wx, wy] = cam.toWorld(this.camera, x, y);
     const pad = 4 / this.camera.zoom;
     const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind !== 'stroke');
-    return drawOrder(hits).reverse().find((it) => contains(inflate(it.bbox, pad), wx, wy)) ?? null;
+    return drawOrder(hits).reverse().find((it) => covers(it, wx, wy, pad)) ?? null;
   }
 
   /** The topmost text box under screen point (x, y), if any. */
   textAt(x, y) {
     const [wx, wy] = cam.toWorld(this.camera, x, y);
     const pad = 4 / this.camera.zoom;
-    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind === 'text' && contains(inflate(it.bbox, pad), wx, wy));
+    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind === 'text' && covers(it, wx, wy, pad));
     return hits[hits.length - 1] ?? null;
   }
 
@@ -395,7 +443,7 @@ export class Editor {
       return null;
     }
     if (current && current.text === fields.text && current.color === fields.color && current.size === fields.size) return current;
-    const item = makeText({ ...fields, w: r2(fields.w), h: r2(fields.h), id: current?.id, z: current?.z ?? this.board.nextZ() });
+    const item = makeText({ ...fields, w: r2(fields.w), h: r2(fields.h), rot: current?.rot ?? 0, id: current?.id, z: current?.z ?? this.board.nextZ() });
     this.board.commit(current ? [current] : [], [item]);
     return item;
   }

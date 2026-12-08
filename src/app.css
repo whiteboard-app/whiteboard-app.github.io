@@ -110,6 +110,8 @@ a { color: var(--ink-soft); }
 .board.tool-eraser { cursor: none; }
 .board.tool-lasso { cursor: default; }
 .board.tool-lasso.over-selection { cursor: move; }
+.board.tool-lasso.over-scale { cursor: nwse-resize; }
+.board.tool-lasso.over-turn { cursor: grab; }
 .board.tool-pan, .board.panning { cursor: grab; }
 .board.grabbing { cursor: grabbing; }
 

@@ -15,11 +15,12 @@ import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
  * @typedef {Readonly<{kind: 'stroke', id: string, tool: 'pen'|'highlighter', color: string,
  *   size: number, pts: number[], z: number, bbox: BBox}>} Stroke
  * @typedef {Readonly<{kind: 'text', id: string, x: number, y: number, text: string, size: number,
- *   color: string, w: number, h: number, z: number, bbox: BBox}>} Text
- *   (x, y) its top-left corner; w × h as measured when it was last edited
+ *   color: string, w: number, h: number, rot: number, z: number, bbox: BBox}>} Text
+ *   (x, y) its top-left corner; w × h as measured when it was last edited; turned by `rot`
+ *   degrees (clockwise on screen) about that corner
  * @typedef {Readonly<{kind: 'image', id: string, x: number, y: number, w: number, h: number,
- *   asset: string, z: number, bbox: BBox}>} Image
- *   `asset`: the SHA-256 of the picture's bytes, kept apart (store.js)
+ *   rot: number, asset: string, z: number, bbox: BBox}>} Image
+ *   `asset`: the SHA-256 of the picture's bytes, kept apart (store.js); `rot` as for text
  * @typedef {Stroke | Text | Image} Item
  */
 
@@ -43,9 +44,45 @@ export function makeStroke({ id = newId(), tool, color, size, pts, z = 0 }) {
 }
 
 /** @returns {Text} */
-export function makeText({ id = newId(), x, y, text, size, color, w = 0, h = 0, z = 0 }) {
+export function makeText({ id = newId(), x, y, text, size, color, w = 0, h = 0, rot = 0, z = 0 }) {
+  rot = angle(rot);
   const [rw, rh] = textRoom({ size, w, h });
-  return Object.freeze({ kind: 'text', id, x, y, text, size, color, w, h, z, bbox: [x, y, x + rw, y + rh] });
+  return Object.freeze({ kind: 'text', id, x, y, text, size, color, w, h, rot, z, bbox: turnedBox(x, y, rw, rh, rot) });
+}
+
+/** An angle in degrees as kept: in [0, 360), to a hundredth. */
+export function angle(deg) {
+  const a = Math.round((((deg % 360) + 360) % 360) * 100) / 100;
+  return a >= 360 ? 0 : a;
+}
+
+/** The corners of a w × h box at (x, y), turned by `rot` degrees about (x, y). */
+export function turnedCorners(x, y, w, h, rot) {
+  if (!rot) return [x, y, x + w, y, x + w, y + h, x, y + h];
+  const c = Math.cos((rot * Math.PI) / 180), s = Math.sin((rot * Math.PI) / 180);
+  const out = [];
+  for (const [u, v] of [[0, 0], [w, 0], [w, h], [0, h]]) out.push(x + c * u - s * v, y + s * u + c * v);
+  return out;
+}
+
+/** The box around a w × h box at (x, y) turned by `rot` degrees about (x, y). */
+function turnedBox(x, y, w, h, rot) {
+  if (!rot) return [x, y, x + w, y + h];
+  const p = turnedCorners(x, y, w, h, rot);
+  const xs = [p[0], p[2], p[4], p[6]], ys = [p[1], p[3], p[5], p[7]];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** The box a text box or picture is drawn in, before it is turned: [w, h]. */
+export const drawnSize = (it) => (it.kind === 'text' ? textRoom(it) : [it.w, it.h]);
+
+/** Whether world point (px, py) is within `pad` of what a text box or picture covers. */
+export function covers(it, px, py, pad = 0) {
+  const [w, h] = drawnSize(it);
+  const a = (-(it.rot || 0) * Math.PI) / 180;
+  const dx = px - it.x, dy = py - it.y;
+  const u = Math.cos(a) * dx - Math.sin(a) * dy, v = Math.sin(a) * dx + Math.cos(a) * dy;
+  return u >= -pad && v >= -pad && u <= w + pad && v <= h + pad;
 }
 
 /**
@@ -60,8 +97,9 @@ export function textRoom({ size, w, h }) {
 }
 
 /** @returns {Image} */
-export function makeImage({ id = newId(), x, y, w, h, asset, z = 0 }) {
-  return Object.freeze({ kind: 'image', id, x, y, w, h, asset, z, bbox: [x, y, x + w, y + h] });
+export function makeImage({ id = newId(), x, y, w, h, asset, rot = 0, z = 0 }) {
+  rot = angle(rot);
+  return Object.freeze({ kind: 'image', id, x, y, w, h, rot, asset, z, bbox: turnedBox(x, y, w, h, rot) });
 }
 
 /** An item of any kind from its fields (a stored record has no `kind` if it is a stroke). */
@@ -75,22 +113,24 @@ export function makeItem(r) {
 }
 
 /**
- * The item scaled by `f` and moved by (tx, ty): each point p goes to p·f + t. Strokes get
- * thicker and text bigger with the scale. Keeps the id.
+ * The item scaled by `f`, turned by `rot` degrees and moved by (tx, ty): each point p goes to
+ * f·R(rot)·p + t. Strokes get thicker and text bigger with the scale. Keeps the id.
  * @template {Item} T @param {T} item @returns {T}
  */
-export function transformItem(item, f, tx, ty) {
-  const X = (x) => r2(x * f + tx), Y = (y) => r2(y * f + ty);
+export function transformItem(item, f, tx, ty, rot = 0) {
+  const r = (rot * Math.PI) / 180;
+  const c = rot ? Math.cos(r) * f : f, s = rot ? Math.sin(r) * f : 0;
+  const X = (x, y) => r2(c * x - s * y + tx), Y = (x, y) => r2(s * x + c * y + ty);
   switch (item.kind) {
     case 'stroke': {
       const pts = item.pts.slice();
-      for (let i = 0; i + 1 < pts.length; i += 3) { pts[i] = X(pts[i]); pts[i + 1] = Y(pts[i + 1]); }
+      for (let i = 0; i + 1 < pts.length; i += 3) { const [x, y] = [pts[i], pts[i + 1]]; pts[i] = X(x, y); pts[i + 1] = Y(x, y); }
       return /** @type {T} */ (makeStroke({ ...item, pts, size: f === 1 ? item.size : r2(item.size * f) || 0.01 }));
     }
     case 'text':
-      return /** @type {T} */ (makeText({ ...item, x: X(item.x), y: Y(item.y), size: f === 1 ? item.size : r2(item.size * f) || 0.01, w: r2(item.w * f), h: r2(item.h * f) }));
+      return /** @type {T} */ (makeText({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, size: f === 1 ? item.size : r2(item.size * f) || 0.01, w: r2(item.w * f), h: r2(item.h * f) }));
     case 'image':
-      return /** @type {T} */ (makeImage({ ...item, x: X(item.x), y: Y(item.y), w: r2(item.w * f), h: r2(item.h * f) }));
+      return /** @type {T} */ (makeImage({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, w: r2(item.w * f), h: r2(item.h * f) }));
   }
   return item;
 }
@@ -101,8 +141,9 @@ export const translate = (item, dx, dy) => transformItem(item, 1, dx, dy);
 /** What is stored of an item (its box is computed again when it is read). */
 export function plain(it) {
   switch (it.kind) {
-    case 'text': { const { id, x, y, text, size, color, w, h, z } = it; return { kind: 'text', id, x, y, text, size, color, w, h, z }; }
-    case 'image': { const { id, x, y, w, h, asset, z } = it; return { kind: 'image', id, x, y, w, h, asset, z }; }
+    // `rot` only when turned: what was not turned is kept as before
+    case 'text': { const { id, x, y, text, size, color, w, h, rot, z } = it; return { kind: 'text', id, x, y, text, size, color, w, h, ...(rot && { rot }), z }; }
+    case 'image': { const { id, x, y, w, h, rot, asset, z } = it; return { kind: 'image', id, x, y, w, h, ...(rot && { rot }), asset, z }; }
     default: { const { id, tool, color, size, pts, z } = it; return { kind: 'stroke', id, tool, color, size, pts, z }; }
   }
 }
