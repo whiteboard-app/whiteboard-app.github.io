@@ -416,3 +416,56 @@ test('with the text tool, a click on a text box edits it, a drag moves it', () =
   assert.equal(asked[1].item, undefined);
   assert.equal(asked[1].x, 120);
 });
+
+test('the turning handle turns the selection about its middle, snapping to quarters', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [100, 200, 0.5, 300, 200, 0.5], z: 1 });
+  const pic = makeImage({ x: 150, y: 150, w: 100, h: 40, asset: 'a'.repeat(64), z: 2 });
+  const ed = setup([s, pic]);
+  ed.setTool('lasso');
+  ed.setSelection([s.id, pic.id]);
+  const [hx, hy] = ed.live().turnHandle;
+  const box = ed.selectionBox();
+  const [cx, cy] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+  assert.equal(ed.handleAt(hx, hy), 'turn');
+  // from above the middle round to its right (nearly): a quarter turn, clockwise on screen
+  drag(ed, [[hx, hy], [cx + 50, cy - 50], [cx + 80, cy + 2]]);
+  const turned = ed.board.get(s.id);
+  // a quarter clockwise about c: (x, y) ↦ (cx − (y − cy), cy + (x − cx))
+  const want = [cx - (200 - cy), cy + (100 - cx), cx - (200 - cy), cy + (300 - cx)];
+  turned.pts.filter((_, i) => i % 3 !== 2).forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.02, `${v} ≈ ${want[i]}`));
+  const p = ed.board.get(pic.id);
+  assert.equal(p.rot, 90);
+  assert.equal(ed.hidden.size, 0);
+  ed.undo();
+  assert.equal(ed.board.get(s.id), s);
+  assert.equal(ed.board.get(pic.id).rot, 0);
+});
+
+test('a free turn, or in 15° steps with shift', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [100, 200, 0.5, 300, 200, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('lasso');
+  ed.setSelection([s.id]);
+  const [hx, hy] = ed.live().turnHandle;
+  const [cx, cy] = [200, 200];
+  const at = (deg) => [cx + 100 * Math.sin((deg * Math.PI) / 180), cy - 100 * Math.cos((deg * Math.PI) / 180)];
+  // the handle is right above the middle: aiming at 33° turns it by 33°
+  drag(ed, [[hx, hy], at(20), at(33)]);
+  const a = ed.board.get(s.id).pts;
+  assert.ok(Math.abs(Math.atan2(a[4] - a[1], a[3] - a[0]) * 180 / Math.PI - 33) < 0.2);
+  ed.undo();
+  ed.setSelection([s.id]);
+  drag(ed, [[hx, hy], at(20), at(33)], { shift: true });
+  const b = ed.board.get(s.id).pts;
+  assert.ok(Math.abs(Math.atan2(b[4] - b[1], b[3] - b[0]) * 180 / Math.PI - 30) < 0.2);
+});
+
+test('a turned text box is hit where it is drawn, and keeps its turn when edited', () => {
+  const t = makeText({ x: 100, y: 100, text: 'hello', size: 24, color: '#000000', w: 100, h: 30, rot: 90, z: 1 });
+  const ed = setup([t]);
+  // turned a quarter about its corner: it goes down from (100, 100), to the left of x = 100
+  assert.equal(ed.textAt(85, 150)?.id, t.id);
+  assert.equal(ed.textAt(150, 115), null);
+  const edited = ed.commitText(t, { x: t.x, y: t.y, text: 'hello there', size: 24, color: '#000000', w: 150, h: 30 });
+  assert.equal(edited.rot, 90);
+});

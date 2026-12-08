@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Board, makeStroke, makeText, textRoom, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds, drawOrder } from '../src/board.js';
+import { Board, makeStroke, makeText, textRoom, makeImage, makeItem, transformItem, translate, plain, covers, angle, newId, changeBounds, drawOrder } from '../src/board.js';
 
 const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
 
@@ -143,4 +143,22 @@ test('drawing order: as stacked, but highlighter under ink and text — not unde
   const items = [pen(1), txt(2), hl(3), img(4), pen(5), hl(6), hl(7), img(8)];
   assert.deepEqual(drawOrder(items).map((i) => i.z), [3, 1, 2, 4, 6, 7, 5, 8]);
   assert.deepEqual(drawOrder([]), []);
+});
+
+test('turning: text and pictures keep an angle, strokes their points; boxes go round them', () => {
+  const pic = makeImage({ x: 0, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) });
+  const q = transformItem(pic, 1, 0, 0, 90);
+  assert.equal(q.rot, 90);
+  assert.deepEqual(q.bbox.map((v) => Math.round(v)), [-50, 0, 0, 100]);
+  assert.equal(transformItem(q, 1, 0, 0, 270).rot, 0, 'all the way round is no turn');
+  assert.equal(transformItem(pic, 1, 0, 0, -30).rot, 330);
+  assert.ok(covers(q, -25, 50) && !covers(q, 25, 25));
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [10, 0, 0.5, 20, 0, 0.7] });
+  assert.deepEqual(transformItem(s, 2, 1, 1, 90).pts, [1, 21, 0.5, 1, 41, 0.7]);
+  // only a turned item says so in what is kept
+  assert.equal('rot' in plain(pic), false);
+  assert.equal(plain(q).rot, 90);
+  assert.deepEqual(makeItem(plain(q)), q);
+  assert.equal(angle(-0.004), 0);
+  assert.equal(angle(725), 5);
 });

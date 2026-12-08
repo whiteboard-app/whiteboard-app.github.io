@@ -52,9 +52,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   for free. Gestures that make several changes (an eraser drag) share a history `group`.
 - Items are strokes, text boxes (`$…$` / `$$…$$` LaTeX in plain text; w × h measured when
   edited) and pictures (an `asset`: the SHA-256 of bytes kept once in IndexedDB's `assets`).
-  Every change, moves and resizes included, is `transformItem` or a replacement.
+  Text and pictures may be turned (`rot`, degrees about their top-left corner, kept only when
+  not 0); a turned stroke is just its points turned. Every change, moves, resizes and turns
+  included, is `transformItem` (p ↦ f·R·p + t) or a replacement.
 - `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
-  live layer (stroke in progress, lasso, selection and its resize handle, eraser, laser) on
+  live layer (stroke in progress, lasso, selection and its resize and turning handles, eraser, laser) on
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
   same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
   zoom level. Their size is measured in the DOM (`textlayer.js`) when they are edited.

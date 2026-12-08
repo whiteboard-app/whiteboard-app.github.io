@@ -1249,11 +1249,15 @@ function updateZoom() {
 }
 
 let overSelection = false;
+let overHandle = null; // the selection's handle under the pointer: 'turn', 'scale' or null
 function updateCursor() {
   const c = $('board');
   c.classList.toggle('panning', editor.spacePan || editor.gesture?.kind === 'pan');
   c.classList.toggle('grabbing', editor.gesture?.kind === 'pan');
   c.classList.toggle('over-selection', overSelection || editor.gesture?.kind === 'move');
+  const handle = { rotate: 'turn', scale: 'scale' }[editor.gesture?.kind] ?? (editor.gesture ? null : overHandle);
+  c.classList.toggle('over-turn', handle === 'turn');
+  c.classList.toggle('over-scale', handle === 'scale');
 }
 
 // ---- text ---------------------------------------------------------------------
@@ -1269,6 +1273,9 @@ function placeEditor() {
   e.el.style.top = `${sy}px`;
   e.el.style.fontSize = `${e.size * c.zoom}px`;
   e.el.style.color = shown(e.color);
+  // a turned text box is written turned
+  e.el.style.transformOrigin = '0 0';
+  e.el.style.transform = e.rot ? `rotate(${e.rot}deg)` : '';
 }
 
 /** Write a text box: an existing one ({item}) or a new one at world point ({x, y}). */
@@ -1282,7 +1289,7 @@ function startEdit({ item = null, x, y }) {
   ta.value = item?.text ?? '';
   ta.placeholder = 'text, $maths$ or $$maths$$';
   ta.setAttribute('aria-label', 'text: maths between $…$ (inline) or $$…$$ (displayed)');
-  editing = { item, x: item?.x ?? x, y: item?.y ?? y, size: item?.size ?? style.size, color: item?.color ?? style.color, el: ta };
+  editing = { item, x: item?.x ?? x, y: item?.y ?? y, size: item?.size ?? style.size, color: item?.color ?? style.color, rot: item?.rot ?? 0, el: ta };
   if (item) editor.setEditing(item.id);
   placeEditor();
   document.body.append(ta);
@@ -1382,7 +1389,7 @@ function pointerInput(e, base = e) {
   return {
     x: e.clientX, y: e.clientY,
     pressure: e.pressure, pointerType: base.pointerType,
-    button: base.button, buttons: base.buttons, time: e.timeStamp,
+    button: base.button, buttons: base.buttons, time: e.timeStamp, shift: e.shiftKey,
   };
 }
 
@@ -1416,7 +1423,8 @@ function wireCanvas(canvas) {
       const inBox = !!box && wx >= box[0] && wx <= box[2] && wy >= box[1] && wy <= box[3];
       const hit = inBox ? null : editor.movableAt(e.clientX, e.clientY);
       const over = inBox || (!!hit && (editor.tool === 'lasso' || hit.kind === 'image'));
-      if (over !== overSelection) { overSelection = over; updateCursor(); }
+      const handle = editor.handleAt(e.clientX, e.clientY);
+      if (over !== overSelection || handle !== overHandle) { overSelection = over; overHandle = handle; updateCursor(); }
     }
   });
   const end = (e) => {
