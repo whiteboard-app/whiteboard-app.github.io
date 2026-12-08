@@ -92,17 +92,24 @@ export async function handle(request, env) {
   }
   if (path === '/revoke') {
     if (!str(body.access_token)) return json({ error: 'bad_request' }, 400, cors);
-    const res = await fetch(`https://api.github.com/applications/${env.GITHUB_CLIENT_ID}/token`, {
-      method: 'DELETE',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'whiteboard-auth',
-      },
-      body: JSON.stringify({ access_token: body.access_token }),
-    });
-    return json({ ok: res.status === 204 }, res.status === 204 ? 200 : 400, cors);
+    let res;
+    try {
+      res = await fetch(`https://api.github.com/applications/${env.GITHUB_CLIENT_ID}/token`, {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'whiteboard-auth',
+        },
+        body: JSON.stringify({ access_token: body.access_token }),
+      });
+    } catch {
+      return json({ ok: false, error: 'github_unreachable', error_description: 'GitHub could not be reached' }, 502, cors);
+    }
+    if (res.status === 204) return json({ ok: true }, 200, cors);
+    // GitHub said no (4xx), or could not answer just now (5xx)
+    return json({ ok: false, error: res.status < 500 ? 'revoke_refused' : 'github_unavailable' }, res.status < 500 ? 400 : 502, cors);
   }
   return json({ error: 'not_found' }, 404, cors);
 }
