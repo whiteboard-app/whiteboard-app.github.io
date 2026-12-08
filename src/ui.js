@@ -1,7 +1,7 @@
 // The page: the only module that touches the DOM. It wires the browser's events to the
 // editor, the editor to the renderer, and boards to the browser's storage.
 
-import { Board, makeItem, plain, newId, changeBounds } from './board.js';
+import { Board, makeItem, plain, newId, changeBounds, MAX_TEXT } from './board.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer, rasterize } from './render.js';
 import { TextMeasure } from './textlayer.js';
@@ -1286,6 +1286,7 @@ function startEdit({ item = null, x, y }) {
   const ta = document.createElement('textarea');
   ta.className = 'texteditor';
   ta.spellcheck = false;
+  ta.maxLength = MAX_TEXT; // what a board file may hold
   ta.value = item?.text ?? '';
   ta.placeholder = 'text, $maths$ or $$maths$$';
   ta.setAttribute('aria-label', 'text: maths between $…$ (inline) or $$…$$ (displayed)');
@@ -1367,12 +1368,16 @@ function onPaste(e) {
   if (!data) return;
   e.preventDefault();
   const files = [...data.files].filter((f) => f.type.startsWith('image/'));
-  const text = data.getData('text/plain');
+  let text = data.getData('text/plain');
   const at = editor.pointer;
   if (files.length) { addImageFiles(files, at); return; }
   if (text && text === copyMark) { editor.paste(); return; }
   if (text.trim()) {
     // text from elsewhere: a text box with it, under the pointer
+    if (text.length > MAX_TEXT) {
+      text = text.slice(0, MAX_TEXT);
+      toast(`Only the first ${MAX_TEXT} characters were pasted: a text box holds no more.`, 6000);
+    }
     const [x, y] = at ?? toWorld(editor.camera, innerWidth / 2, innerHeight / 2);
     const size = editor.styles.text.size;
     const { w, h } = texts.measure(text, size);

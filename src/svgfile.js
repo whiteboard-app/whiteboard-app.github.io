@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder } from './board.js';
+import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
 import { parseRich, toXML } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
@@ -25,7 +25,6 @@ export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'
 
 const MAX_ITEMS = 200000;
 const MAX_POINTS = 3 * 100000;
-const MAX_TEXT = 20000;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ASSET = /^[0-9a-f]{64}$/;
 
@@ -105,7 +104,7 @@ export function readItem(raw, z) {
     const { x, y, text, size, color, w, h, rot = 0 } = raw;
     if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || w < 0 || h < 0 || !finite(rot)) return null;
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return null;
-    if (typeof size !== 'number' || !(size > 0 && size <= 10000)) return null;
+    if (typeof size !== 'number' || !(size > 0 && size <= MAX_TEXT_SIZE)) return null;
     if (typeof color !== 'string' || !HEX.test(color)) return null;
     return makeText({ x, y, text, size, color: color.toLowerCase(), w, h, rot, z });
   }
@@ -119,7 +118,7 @@ export function readItem(raw, z) {
   const { tool, color, size, pts } = raw;
   if (!TOOLS.includes(tool)) return null;
   if (typeof color !== 'string' || !HEX.test(color)) return null;
-  if (typeof size !== 'number' || !(size > 0 && size <= 1000)) return null;
+  if (typeof size !== 'number' || !(size > 0 && size <= MAX_STROKE_SIZE)) return null;
   if (!Array.isArray(pts) || pts.length < 3 || pts.length % 3 || pts.length > MAX_POINTS) return null;
   if (!pts.every((v) => finite(v))) return null;
   return makeStroke({ tool, color: color.toLowerCase(), size, pts: pts.slice(), z });

@@ -26,6 +26,13 @@ import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
 
 const HISTORY = 500;
 
+// What a board file may hold (svgfile.js's readItem checks them, so peers and files take only
+// items within them): every change made here keeps to them too.
+export const MAX_STROKE_SIZE = 1000;
+export const MAX_TEXT_SIZE = 10000;
+export const MAX_TEXT = 20000;
+const MIN_SIZE = 0.01;
+
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 /** A random id: 12 characters, about 62 bits. */
 export function newId(len = 12) {
@@ -36,6 +43,8 @@ export function newId(len = 12) {
 }
 
 const r2 = (v) => Math.round(v * 100) / 100;
+/** A size scaled by f, kept within [MIN_SIZE, max]. */
+const scaled = (v, f, max) => (f === 1 ? v : Math.min(max, r2(v * f) || MIN_SIZE));
 
 /** @returns {Stroke} */
 export function makeStroke({ id = newId(), tool, color, size, pts, z = 0 }) {
@@ -125,12 +134,12 @@ export function transformItem(item, f, tx, ty, rot = 0) {
     case 'stroke': {
       const pts = item.pts.slice();
       for (let i = 0; i + 1 < pts.length; i += 3) { const [x, y] = [pts[i], pts[i + 1]]; pts[i] = X(x, y); pts[i + 1] = Y(x, y); }
-      return /** @type {T} */ (makeStroke({ ...item, pts, size: f === 1 ? item.size : r2(item.size * f) || 0.01 }));
+      return /** @type {T} */ (makeStroke({ ...item, pts, size: scaled(item.size, f, MAX_STROKE_SIZE) }));
     }
     case 'text':
-      return /** @type {T} */ (makeText({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, size: f === 1 ? item.size : r2(item.size * f) || 0.01, w: r2(item.w * f), h: r2(item.h * f) }));
+      return /** @type {T} */ (makeText({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, size: scaled(item.size, f, MAX_TEXT_SIZE), w: r2(item.w * f), h: r2(item.h * f) }));
     case 'image':
-      return /** @type {T} */ (makeImage({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, w: r2(item.w * f), h: r2(item.h * f) }));
+      return /** @type {T} */ (makeImage({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, w: r2(item.w * f) || MIN_SIZE, h: r2(item.h * f) || MIN_SIZE }));
   }
   return item;
 }
@@ -226,22 +235,27 @@ export class Board {
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
 
-  undo() {
-    if (this.readOnly) return false;
-    const op = this.undoStack.pop();
-    if (!op) return false;
-    this.#apply(op.after, op.before);
-    this.redoStack.push(op);
-    return true;
-  }
+  undo() { return this.#step(this.undoStack, this.redoStack, true); }
+  redo() { return this.#step(this.redoStack, this.undoStack, false); }
 
-  redo() {
+  /**
+   * Undo (or redo) the last entry of `from` and move it to `to`. Only the items still as that
+   * entry left them are put back: what another browser has changed or deleted since stays as
+   * it is now. An entry with nothing left is passed over.
+   */
+  #step(from, to, back) {
     if (this.readOnly) return false;
-    const op = this.redoStack.pop();
-    if (!op) return false;
-    this.#apply(op.before, op.after);
-    this.undoStack.push(op);
-    return true;
+    for (let op; (op = from.pop());) {
+      const now = back ? op.after : op.before;
+      const mine = new Map(now.map((it) => [it.id, it]));
+      const keep = ({ id }) => (mine.has(id) ? this.items.get(id) === mine.get(id) : !this.items.has(id));
+      const kept = { ...op, before: op.before.filter(keep), after: op.after.filter(keep) };
+      if (!kept.before.length && !kept.after.length) continue;
+      this.#apply(back ? kept.after : kept.before, back ? kept.before : kept.after);
+      to.push(kept);
+      return true;
+    }
+    return false;
   }
 
   #put(it) {

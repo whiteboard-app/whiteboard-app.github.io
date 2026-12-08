@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Board, makeStroke, makeText, textRoom, makeImage, makeItem, transformItem, translate, plain, covers, angle, newId, changeBounds, drawOrder } from '../src/board.js';
+import { Board, makeStroke, makeText, textRoom, makeImage, makeItem, transformItem, translate, plain, covers, angle, newId, changeBounds, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE } from '../src/board.js';
+import { readItem } from '../src/svgfile.js';
 
 const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
 
@@ -161,4 +162,45 @@ test('turning: text and pictures keep an angle, strokes their points; boxes go r
   assert.deepEqual(makeItem(plain(q)), q);
   assert.equal(angle(-0.004), 0);
   assert.equal(angle(725), 5);
+});
+
+test('undo and redo leave alone what another browser changed or deleted since', () => {
+  const b = new Board([makeText({ id: 't', x: 0, y: 0, text: 'mine', size: 24, color: '#000000', w: 40, h: 30, z: 1 })]);
+  b.commit([b.get('t')], [transformItem(b.get('t'), 1, 100, 0)]);
+  b.applyRemote([], [makeText({ ...b.get('t'), text: 'peer edited this' })]);
+  assert.equal(b.undo(), false, 'nothing of it is left to undo');
+  assert.equal(b.get('t').text, 'peer edited this');
+  assert.equal(b.get('t').x, 100);
+
+  const s = stroke(0, 0, 1), u = stroke(0, 50, 2);
+  const c = new Board([s, u]);
+  c.commit([s, u], [translate(s, 5, 5), translate(u, 5, 5)]);
+  c.applyRemote([s.id], []);
+  assert.equal(c.undo(), true);
+  assert.ok(!c.has(s.id), 'a deletion is not undone');
+  assert.equal(c.get(u.id), u, 'the rest of the step is');
+  c.applyRemote([], [translate(u, 0, 30)]);
+  assert.equal(c.redo(), false, 'nor is redo once it changed again');
+  assert.equal(c.get(u.id).bbox[1], u.bbox[1] + 30);
+
+  // an entry with nothing left is passed over: the one before it is undone
+  const d = new Board();
+  const a = stroke(0, 0, 1), e = stroke(0, 50, 2);
+  d.commit([], [a]);
+  d.commit([], [e]);
+  d.applyRemote([e.id], []);
+  assert.equal(d.undo(), true);
+  assert.equal(d.size, 0);
+  assert.equal(d.canUndo, false);
+});
+
+test('resizing keeps items within what a board file may hold', () => {
+  let h = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 32, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
+  let t = makeText({ x: 0, y: 0, text: 'x', size: 5000, color: '#000000', w: 10, h: 10, z: 1 });
+  let im = makeImage({ x: 0, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: 1 });
+  for (let k = 0; k < 4; k++) { h = transformItem(h, 10, 0, 0); t = transformItem(t, 10, 0, 0); im = transformItem(im, 0.05, 0, 0); }
+  assert.equal(h.size, MAX_STROKE_SIZE);
+  assert.equal(t.size, MAX_TEXT_SIZE);
+  assert.ok(im.w > 0 && im.h > 0);
+  for (const it of [h, t, im]) assert.ok(readItem(plain(it), 1), `${it.kind} can be read back`);
 });
