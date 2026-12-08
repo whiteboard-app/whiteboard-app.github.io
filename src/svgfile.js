@@ -21,6 +21,8 @@ export const HIGHLIGHT_OPACITY = 0.5;
 export const TEXT_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 export const MATH_FONT = '"Latin Modern Math", "STIX Two Math", "Cambria Math", math';
 export const TEXT_LINE_HEIGHT = 1.3;
+/** How text boxes' maths is laid out: the same on the board (render.js), in files and in app.css. */
+export const TEXT_CSS = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 const MAX_ITEMS = 200000;
@@ -68,7 +70,7 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
   const used = [...new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))].filter((a) => assets.has(a));
   if (used.length || items.some((it) => it.kind === 'text')) {
     out.push('<defs>');
-    out.push('<style>mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:' + xml(MATH_FONT) + '}</style>');
+    out.push(`<style>${xml(TEXT_CSS)}</style>`);
     for (const a of used) out.push(`<image id="asset-${a}" width="1" height="1" preserveAspectRatio="none" href="${xml(assets.get(a))}"/>`);
     out.push('</defs>');
   }

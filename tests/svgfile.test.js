@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toSVG, fromSVG, readItem } from '../src/svgfile.js';
+import { toSVG, fromSVG, readItem, TEXT_CSS } from '../src/svgfile.js';
 import { makeStroke, makeText, makeImage } from '../src/board.js';
 
 const items = [
@@ -127,4 +127,11 @@ test('turned text and pictures are drawn turned and read back so; a bad angle is
   const t = { kind: 'text', x: 0, y: 0, text: 'a', size: 20, color: '#000000', w: 10, h: 10 };
   for (const rot of ['90', Infinity, null]) assert.equal(readItem({ ...t, rot }, 1), null, String(rot));
   assert.equal(readItem({ ...t, rot: -90 }, 1).rot, 270);
+});
+
+test('text boxes are laid out in files as on the board: display maths keeps its margin', () => {
+  const t = makeText({ x: 0, y: 0, text: 'a\n$$\\sum_i x_i$$\nb', size: 40, color: '#000000', w: 100, h: 200, z: 1 });
+  const svg = toSVG([t]);
+  assert.match(TEXT_CSS, /math\[display="block"\]\{margin:0\.25em 0\}/);
+  assert.ok(svg.includes('math[display=&quot;block&quot;]{margin:0.25em 0}'), svg);
 });

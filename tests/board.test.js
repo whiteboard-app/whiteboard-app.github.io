@@ -146,6 +146,32 @@ test('drawing order: as stacked, but highlighter under ink and text — not unde
   assert.deepEqual(drawOrder([]), []);
 });
 
+test('a tile is drawn in the whole board\'s order, even with the picture that parts them far away', () => {
+  const ink = makeStroke({ id: 'ink', tool: 'pen', color: '#e03131', size: 4, pts: [0, 0, 0.5, 100, 0, 0.5], z: 0 });
+  const pic = makeImage({ id: 'pic', x: 1000, y: 1000, w: 50, h: 50, asset: 'a'.repeat(64), z: 1 });
+  const hl = makeStroke({ id: 'hl', tool: 'highlighter', color: '#ffd43b', size: 20, pts: [50, -20, 0.5, 50, 20, 0.5], z: 2 });
+  const b = new Board([ink, pic, hl]);
+  assert.deepEqual(drawOrder(b.all()).map((i) => i.id), ['ink', 'pic', 'hl']);
+  assert.deepEqual(b.drawQuery([0, -64, 64, 64]).map((i) => i.id), ['ink', 'hl']);
+  // without the picture, the highlighter goes under the ink again
+  b.commit(['pic'], []);
+  assert.deepEqual(b.drawQuery([0, -64, 64, 64]).map((i) => i.id), ['hl', 'ink']);
+  // any part of a board is drawn as the whole of it is
+  const items = [];
+  for (let z = 0; z < 60; z++) {
+    const x = (z * 37) % 300, y = (z * 53) % 300;
+    if (z % 7 === 3) items.push(makeImage({ x, y, w: 40, h: 30, asset: 'a'.repeat(64), z }));
+    else items.push(makeStroke({ tool: z % 3 ? 'pen' : 'highlighter', color: '#000000', size: 4, pts: [x, y, 0.5, x + 20, y + 10, 0.5], z }));
+  }
+  const big = new Board(items);
+  const whole = drawOrder(big.all());
+  for (const rect of [[0, 0, 100, 100], [150, 50, 300, 120], [-10, -10, 400, 400]]) {
+    const got = big.drawQuery(rect);
+    const ids = new Set(got.map((i) => i.id));
+    assert.deepEqual(got.map((i) => i.id), whole.filter((i) => ids.has(i.id)).map((i) => i.id));
+  }
+});
+
 test('turning: text and pictures keep an angle, strokes their points; boxes go round them', () => {
   const pic = makeImage({ x: 0, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) });
   const q = transformItem(pic, 1, 0, 0, 90);

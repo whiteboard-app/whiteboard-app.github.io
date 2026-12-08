@@ -250,3 +250,14 @@ export function itemInLasso(item, poly) {
   const b = item.bbox;
   return pointInPolygon((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly);
 }
+
+/**
+ * The size in pixels of a picture of something w × h at `scale` pixels per unit, made
+ * smaller where it must be: at most `maxArea` pixels in all and `maxSide` a side.
+ * @returns {[number, number]}
+ */
+export function pixelSize(w, h, scale, maxArea, maxSide) {
+  const s = Math.min(scale, Math.sqrt(maxArea / (w * h)), maxSide / w, maxSide / h);
+  // rounded down, so that it stays within both
+  return [Math.max(1, Math.floor(w * s)), Math.max(1, Math.floor(h * s))];
+}

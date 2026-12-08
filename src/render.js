@@ -19,13 +19,13 @@
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
-import { HIGHLIGHT_OPACITY, textXHTML, MATH_FONT, TEXT_FONT } from './svgfile.js';
-import { lookOf, inkOn } from './surface.js';
+import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT } from './svgfile.js';
+import { lookOf, inkOn, highlightOn } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
 
 const TILE = 256;
-const MAX_TILES = 320; // ~80 MB of pixels at most
+const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
 const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next frame
 
 /** @typedef {import('./board.js').Item} Item */
@@ -49,7 +49,6 @@ function hexAlpha(hex, a) {
 const DETAIL_SCALE = 0.35;
 const simpleCache = new WeakMap();
 const textCache = new WeakMap();
-const TEXT_STYLE = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
 /** The item as a plain polyline for drawing at `scale` (a power of two). */
 function simpleOf(item, scale) {
   let m = simpleCache.get(item);
@@ -64,12 +63,13 @@ function simpleOf(item, scale) {
 
 /**
  * Draw one stroke (an item, or the one being drawn) with the context's current transform, as
- * it is shown on `surface` (surface.js).
+ * it is shown on `surface` (surface.js). `clear`: drawn on a tile, transparent where nothing
+ * is drawn yet, so a highlighter's colour comes already mixed with the surface.
  */
-export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper') {
+export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper', clear = false) {
   const hl = s.tool === 'highlighter';
   ctx.globalCompositeOperation = hl ? lookOf(surface).blend : 'source-over';
-  ctx.strokeStyle = hl ? hexAlpha(s.color, HIGHLIGHT_OPACITY) : inkOn(s.color, surface);
+  ctx.strokeStyle = hl ? hexAlpha(clear ? highlightOn(s.color, surface) : s.color, HIGHLIGHT_OPACITY) : inkOn(s.color, surface);
   for (const { w, p } of runs) {
     ctx.lineWidth = w;
     ctx.stroke(p);
@@ -94,7 +94,10 @@ export async function rasterize(svg, width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+  // a canvas bigger than the browser allows has no context (iOS: over 4096 × 4096 pixels)
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(`a picture of ${width} × ${height} pixels is too big for this browser`);
+  ctx.drawImage(img, 0, 0, width, height);
   return canvas;
 }
 
@@ -113,6 +116,7 @@ export class Renderer {
     this.accent = '#a1155b';
     /** @type {Map<string, {canvas: HTMLCanvasElement|null, rect: number[], stale: boolean}>} */
     this.tiles = new Map();
+    this.frame = 0; // counts draw()s: a tile's `used` is the last frame that showed it
     this.pending = false;
     this.spare = [];
     /** pictures: asset id → {bitmap, state}; `loadAsset` (set by ui.js) fetches the bytes */
@@ -130,19 +134,35 @@ export class Renderer {
     this.loadAsset(id)
       .then((blob) => (blob ? createImageBitmap(blob) : null))
       .then((bmp) => {
+        // forgotten meanwhile (another board): not kept
+        if (this.bitmaps.get(id) !== b) { bmp?.close?.(); return; }
         b.bitmap = bmp;
         b.state = bmp ? 'ready' : 'missing';
-        for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
+        this.#redrawAsset(id);
       })
-      .catch(() => { b.state = 'missing'; });
+      .catch(() => {
+        b.state = 'missing';
+        if (this.bitmaps.get(id) === b) this.#redrawAsset(id);
+      });
     return null;
   }
 
-  /** A picture that has just arrived (from another browser): load it again where it is used. */
+  /** Draw the pictures of asset `id` again. */
+  #redrawAsset(id) {
+    for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
+  }
+
+  /** A picture whose bytes have just been stored (from another browser, a file): load it again where it is used. */
   forgetBitmap(id) {
     if (this.bitmaps.get(id)?.state === 'ready') return;
     this.bitmaps.delete(id);
-    for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
+    this.#redrawAsset(id);
+  }
+
+  /** Another board is opened: let go of the pictures decoded so far (they are loaded again when drawn). */
+  forgetBitmaps() {
+    for (const b of this.bitmaps.values()) b.bitmap?.close?.();
+    this.bitmaps.clear();
   }
 
   /** A picture just made: no need to load it. */
@@ -180,7 +200,7 @@ export class Renderer {
     m.set(key, entry);
     const [w, h] = textRoom(it);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_STYLE}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
+      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const img = new Image();
     img.src = url;
@@ -191,9 +211,9 @@ export class Renderer {
     return null;
   }
 
-  /** Draw an item of the board at `scale` device pixels per world unit. */
-  drawItem(ctx, it, scale) {
-    if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface); return; }
+  /** Draw an item of the board at `scale` device pixels per world unit; `clear`: on a tile (drawStroke). */
+  drawItem(ctx, it, scale, clear = false) {
+    if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface, clear); return; }
     // text and pictures: drawn from their corner, turned about it
     ctx.save();
     ctx.translate(it.x, it.y);
@@ -237,7 +257,8 @@ export class Renderer {
     const size = TILE / s;
     const rect = [i * size, j * size, (i + 1) * size, (j + 1) * size];
     const { board, hidden } = this.editor;
-    const items = drawOrder(board.query(rect).filter((it) => !hidden.has(it.id)));
+    // in the order of the whole board: drawOrder of just these could differ
+    const items = board.drawQuery(rect).filter((it) => !hidden.has(it.id));
     let canvas = null;
     if (items.length) {
       canvas = this.spare.pop() ?? document.createElement('canvas');
@@ -248,21 +269,22 @@ export class Renderer {
       ctx.setTransform(s, 0, 0, s, -i * TILE, -j * TILE);
       prepare(ctx);
       ctx.imageSmoothingQuality = 'high';
-      for (const it of items) this.drawItem(ctx, it, s);
+      for (const it of items) this.drawItem(ctx, it, s, true);
     }
     const key = `${level}/${i}/${j}`;
     const old = this.tiles.get(key);
     if (old?.canvas && old.canvas !== canvas && this.spare.length < 32) this.spare.push(old.canvas);
     this.tiles.delete(key);
-    const t = { canvas, rect, stale: false };
+    const t = { canvas, rect, stale: false, used: this.frame };
     this.tiles.set(key, t);
     return t;
   }
 
   #evict() {
-    // Map order is use order: the first are the least recently used
+    // Map order is use order: the first are the least recently used, and once one is on
+    // screen now, so are all after it — those are kept, however many there are
     for (const [k, t] of this.tiles) {
-      if (this.tiles.size <= MAX_TILES) break;
+      if (this.tiles.size <= MAX_TILES || t.used === this.frame) break;
       if (t.canvas && this.spare.length < 32) this.spare.push(t.canvas);
       this.tiles.delete(k);
     }
@@ -270,7 +292,7 @@ export class Renderer {
 
   #use(key) {
     const t = this.tiles.get(key);
-    if (t) { this.tiles.delete(key); this.tiles.set(key, t); }
+    if (t) { this.tiles.delete(key); this.tiles.set(key, t); t.used = this.frame; }
     return t;
   }
 
@@ -279,6 +301,7 @@ export class Renderer {
     const { camera: c } = editor;
     const W = this.canvas.width, H = this.canvas.height;
     const scale = c.zoom * dpr; // device pixels per world unit
+    this.frame++;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.fillStyle = lookOf(this.surface).fill;
@@ -329,7 +352,7 @@ export class Renderer {
     for (let up = 1; up <= 4; up++) {
       const f = 2 ** up;
       const pi = Math.floor(i / f), pj = Math.floor(j / f);
-      const t = this.tiles.get(`${level - up}/${pi}/${pj}`);
+      const t = this.#use(`${level - up}/${pi}/${pj}`);
       if (!t) continue;
       if (!t.canvas) return; // empty there, so empty here
       const sub = TILE / f;

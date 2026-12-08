@@ -176,6 +176,9 @@ export class Board {
     for (const it of items) this.#put(it);
   }
 
+  /** the pictures' z, in order (for drawQuery), or null when they changed */
+  #pictureZs = null;
+
   get size() { return this.items.size; }
   get(id) { return this.items.get(id); }
   has(id) { return this.items.has(id); }
@@ -185,6 +188,21 @@ export class Board {
   /** The items whose box meets `rect`, bottom to top. @param {BBox} rect */
   query(rect) {
     return this.index.query(rect).map((id) => this.items.get(id)).sort(byZ);
+  }
+
+  /**
+   * The items whose box meets `rect`, in the order the whole board is drawn in (drawOrder of
+   * all items): drawOrder of just these could differ, as a picture far away still parts the
+   * highlighter beneath it from the ink above it. @param {BBox} rect
+   */
+  drawQuery(rect) {
+    // drawOrder's runs are parted by pictures: an item's run is how many pictures are below it
+    const zs = (this.#pictureZs ??= [...this.items.values()].filter((it) => it.kind === 'image').map((it) => it.z).sort((a, b) => a - b));
+    const run = (z) => { let lo = 0, hi = zs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (zs[m] < z) lo = m + 1; else hi = m; } return lo; };
+    // in a run: highlighter, then ink and text, then the picture that ends it
+    const kind = (it) => (it.kind === 'image' ? 2 : it.kind === 'stroke' && it.tool === 'highlighter' ? 0 : 1);
+    const key = new Map(this.query(rect).map((it) => [it, run(it.z) * 3 + kind(it)]));
+    return [...key.keys()].sort((a, b) => key.get(a) - key.get(b) || a.z - b.z);
   }
 
   /** The box around every item, or null for an empty board. @returns {BBox|null} */
@@ -259,13 +277,17 @@ export class Board {
   }
 
   #put(it) {
+    if (it.kind === 'image') this.#pictureZs = null;
     this.items.set(it.id, it);
     this.index.insert(it.id, it.bbox);
     if (it.z > this.maxZ) this.maxZ = it.z;
   }
 
   #apply(removed, added, remote = false) {
-    for (const it of removed) { this.items.delete(it.id); this.index.remove(it.id); }
+    for (const it of removed) {
+      if (it.kind === 'image') this.#pictureZs = null;
+      this.items.delete(it.id); this.index.remove(it.id);
+    }
     for (const it of added) this.#put(it);
     for (const fn of this.listeners) fn({ removed, added, remote });
   }
