@@ -42,6 +42,16 @@ test('refreshes and revokes', async () => {
   assert.equal(sent[1].headers.Authorization, `Basic ${btoa('Iv1.abc:s3cret')}`);
 });
 
+test('revoking answers 502, with CORS, when GitHub cannot be reached', async () => {
+  for (const [answer, status] of [[() => { throw new TypeError('down'); }, 502], [() => new Response(null, { status: 503 }), 502], [() => new Response(null, { status: 404 }), 400]]) {
+    globalThis.fetch = async () => answer();
+    const res = await handle(req('/revoke', { access_token: 'ghu_x' }), ENV);
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('access-control-allow-origin'), ORIGIN);
+    assert.equal((await res.json()).ok, false);
+  }
+});
+
 test('passes GitHub errors on as 400', async () => {
   const res = await handle(req('/token', { code: 'bad' }), ENV);
   assert.equal(res.status, 400);

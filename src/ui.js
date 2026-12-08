@@ -5,7 +5,7 @@ import { Board, makeItem, plain, newId, changeBounds, MAX_TEXT } from './board.j
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer, rasterize } from './render.js';
 import { TextMeasure } from './textlayer.js';
-import { toSVG, fromSVG, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
+import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { imagePDF, rgbOf, pageSize } from './pdf.js';
 import { toScreen, toWorld } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js';
@@ -47,6 +47,8 @@ const NAME = 'whiteboard:name';
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
 /** @type {Replica} */ let replica = new Replica(PEER);
 /** @type {Session | null} */ let session = null;
+/** Counts disconnect() calls: a connect() that waited on its keys is stale when it changed. */
+let connects = 0;
 /** @type {RelayTransport | null} */ let relay = null;
 let transport = null;
 /** the others on this board: where their pointer is, in what colour */
@@ -108,18 +110,23 @@ function saveFailed(err) {
 async function flush() {
   clearTimeout(saveTimer);
   if (!meta || !dirty.size) return;
+  const m = meta, batch = new Map(dirty);
   const removed = [], records = [];
-  for (const [id, it] of dirty) {
+  for (const [id, it] of batch) {
     if (it) records.push({ ...plain(it), v: replica.version(id) ?? [0, ''] });
     // a shared board remembers what was deleted, so that an old copy cannot bring it back
     else if (meta.share && replica.tombs.has(id)) records.push({ id, del: true, v: replica.tombs.get(id) });
     else removed.push(id);
   }
   dirty.clear();
-  meta.updated = Date.now();
-  meta.camera = { ...editor.camera };
-  try { await store.saveChange({ ...meta }, removed, records); } catch (err) { saveFailed(err); }
-  if (meta.github) updateGitHub();
+  m.updated = Date.now();
+  m.camera = { ...editor.camera };
+  try { await store.saveChange({ ...m }, removed, records); } catch (err) {
+    saveFailed(err);
+    // not saved: the next save tries again, unless newer changes (or another board) came meanwhile
+    if (meta === m) for (const [id, it] of batch) if (!dirty.has(id)) dirty.set(id, it);
+  }
+  if (meta === m && meta.github) updateGitHub();
 }
 
 // ---- boards -------------------------------------------------------------------
@@ -164,6 +171,9 @@ function setSurface(s) {
 
 /** Open board `id`, making it if this browser has no such board. */
 async function openBoard(id) {
+  // a text being typed, or a stroke being drawn, goes to the board it was made on, and is saved
+  finishEdit();
+  editor.pointerCancel();
   await flush();
   let m = await store.getBoard(id);
   if (!m) { m = newMeta(id); await store.putBoard(m); }
@@ -174,9 +184,12 @@ async function openBoard(id) {
     try { items.push(makeItem(r)); if (validVersion(r.v)) versions.set(r.id, r.v); } catch { /* a record this version cannot read */ }
   }
   const board = new Board(items);
+  // stop the old board, and save what came to it while this one was loading
   unhook?.();
-  dirty.clear();
+  unhook = null;
   disconnect();
+  await flush();
+  dirty.clear();
   meta = m;
   replica = new Replica(PEER, { versions, tombs });
   if (validVersion(m.nameV)) replica.see(m.nameV);
@@ -192,7 +205,6 @@ async function openBoard(id) {
     scheduleSave();
   });
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
-  finishEdit();
   applySurface();
   editor.setBoard(board, m.camera ?? centred());
   renderer.forgetBitmaps();
@@ -328,7 +340,7 @@ async function shareChanged(e) {
 /** Connect this board: to the other tabs always, to the relay when it is shared. */
 async function connect() {
   disconnect();
-  const m = meta;
+  const m = meta, gen = connects;
   // a view link stays read-only even while its password has not been given
   editor.board.readOnly = readOnly();
   applyReadOnly();
@@ -346,7 +358,7 @@ async function connect() {
       return;
     }
   }
-  if (meta !== m) return; // another board was opened meanwhile
+  if (meta !== m || gen !== connects) return; // another board was opened, or connect() called again, meanwhile
   const tab = new TabTransport(`whiteboard:${m.id}`);
   relay = m.share ? new RelayTransport(`${relayFor(location)}/room/${m.id}`) : null;
   transport = both(tab, relay);
@@ -396,6 +408,7 @@ async function connect() {
 }
 
 function disconnect() {
+  connects++;
   const s = session, t = transport;
   session = null; transport = null; relay = null;
   if (s) s.close().finally(() => t?.close()); else t?.close();
@@ -434,7 +447,7 @@ function askPassword() {
 
 async function submitPassword() {
   const pw = $('pwInput').value;
-  if (!pw || !meta?.share) return;
+  if (!pw || !meta?.share || $('pwOpen').disabled) return; // Enter pressed again while it works
   $('pwOpen').disabled = true;
   try {
     const key = await exportKey(await passwordKey(pw, meta.id));
@@ -455,8 +468,10 @@ async function startSharing() {
   const usePassword = $('sharePasswordOn').checked;
   const pw = $('sharePassword').value;
   if (usePassword && pw.length < 6) { toast('A password needs at least 6 characters.'); $('sharePassword').focus(); return; }
+  const m = meta;
   await flush();
   const s = await newSecrets();
+  if (meta !== m || meta.share) return; // clicked twice, or another board opened meanwhile
   meta.share = { pub: s.pub, d: s.d, password: usePassword };
   if (usePassword) {
     meta.share.pwKey = await exportKey(await passwordKey(pw, meta.id));
@@ -622,14 +637,24 @@ const dataURL = (blob) => new Promise((resolve, reject) => {
   r.readAsDataURL(blob);
 });
 
-/** The board as an .svg document, its pictures inside. */
-async function boardSVG(items) {
+/** The board's name, background and surface, as a file keeps them. */
+const boardLook = () => ({ name: meta.name, background: renderer.background, surface: surfaceOf() });
+
+/** The board as an .svg document, its pictures inside; `look`: as it was when `items` were taken. */
+async function boardSVG(items, look = boardLook()) {
   const assets = new Map();
   for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) {
     const blob = await store.getAsset(id);
     if (blob) assets.set(id, await dataURL(blob));
   }
-  return toSVG(items, { name: meta.name, background: renderer.background, surface: surfaceOf() }, assets);
+  return toSVG(items, look, assets);
+}
+
+/** The pictures among `items` whose bytes this browser does not have (yet). */
+async function missingAssets(items) {
+  const out = [];
+  for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) if (!(await store.getAsset(id))) out.push(id);
+  return out;
 }
 
 function download(blob, name) {
@@ -652,6 +677,8 @@ async function exportAs(kind) {
   finishEdit();
   toggleExport(false);
   const items = editor.board.all();
+  const lost = (await missingAssets(items)).length;
+  if (lost) toast(`${lost} picture(s) have not reached this browser yet, and are not in the file.`, 8000);
   const svg = await boardSVG(items);
   if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(meta.name)); return; }
   const [, , w, h] = boardBox(items);
@@ -682,6 +709,15 @@ function toggleExport(show = $('exportPanel').hidden) {
   $('exportBtn').setAttribute('aria-expanded', String(show));
 }
 
+/** Keep a picture read from a file under the SHA-256 of its bytes. @returns that id */
+async function keepAsset({ type, base64 }) {
+  const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+  const real = await sha256(bytes);
+  await store.putAsset({ id: real, blob: new Blob([bytes], { type }) });
+  renderer.forgetBitmap(real); // if it was missing here, it is not now
+  return real;
+}
+
 /**
  * A board file's contents (svgfile.js's fromSVG; throws when it is none), its pictures kept
  * in this browser under the hash of their bytes (which a file cannot lie about). `keep`: the
@@ -690,13 +726,7 @@ function toggleExport(show = $('exportPanel').hidden) {
 async function readBoardFile(text, keep = false) {
   const data = fromSVG(text, { keep });
   const rename = new Map();
-  for (const [id, { type, base64 }] of data.assets) {
-    const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
-    const real = await sha256(bytes);
-    await store.putAsset({ id: real, blob: new Blob([bytes], { type }) });
-    renderer.forgetBitmap(real); // if it was missing here, it is not now
-    rename.set(id, real);
-  }
+  for (const [id, a] of data.assets) rename.set(id, await keepAsset(a));
   data.items = data.items.map((it) => (it.kind === 'image' ? makeItem({ ...it, asset: rename.get(it.asset) }) : it));
   return data;
 }
@@ -840,6 +870,7 @@ function updateGitHub() {
   $('ghUser').textContent = ghUser;
   $('ghLinked').hidden = !g;
   $('ghNew').hidden = !!g;
+  $('ghCommit').disabled = $('ghSave').disabled = readOnly(); // a view link: see ghWrite
   $('ghInstallNote').hidden = !(auth.kind === 'app' && GITHUB_APP.slug);
   $('ghInstall').href = installUrl();
   if (g) {
@@ -877,26 +908,51 @@ function toggleGitHub(show = $('ghPanel').hidden) {
   if (show) updateGitHub();
 }
 
-/** Do one GitHub thing at a time, and say what went wrong. */
+/** The board the GitHub task that is running started on (its meta). */
+let ghOn = null;
+
+/** Stop the GitHub task when another board was opened (or this one deleted) while it waited. */
+function ghStill() {
+  if (meta !== ghOn) throw new Error('Another board was opened meanwhile: the GitHub action stopped.');
+}
+
+/** Do one GitHub thing at a time, on one board, and say what went wrong. */
 async function ghTask(fn) {
   if (ghBusy || !gh || !meta) return;
   ghBusy = true;
+  ghOn = meta;
   $('ghPanel').classList.add('busy');
   try { await fn(); } catch (e) {
     console.error(e);
     toast(e.message, 8000);
   } finally {
+    const moved = meta !== ghOn;
     ghBusy = false;
+    ghOn = null;
     $('ghPanel').classList.remove('busy');
     updateGitHub();
+    if (moved) ghCheck(); // the board opened meanwhile did not catch up: this one was busy
   }
+}
+
+const viewOnly = () => new Error('This board is view-only here: it cannot be saved to GitHub, nor take in what is there.');
+
+/** Save a board's link to its file: into the board it belongs to, even when another one is open now. */
+async function saveLink(m, g) {
+  m.github = g;
+  if (meta === m) { await store.putBoard({ ...meta }); return; }
+  const stored = await store.getBoard(m.id);
+  if (stored) await store.putBoard({ ...stored, github: g });
 }
 
 /** Take in the file as it is on GitHub now (`remote`), merged with the board here (merge.js). */
 async function mergeIn(g, remote) {
   let data;
   try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${g.path} on GitHub is not a board: ${e.message}`); }
+  ghStill();
   const m = merge3(g.base, editor.board.all(), data.items);
+  // a view link cannot change the board: the file would be marked as taken in when it is not
+  if ((m.remove.length || m.add.length) && editor.board.readOnly) throw viewOnly();
   if (m.remove.length || m.add.length) editor.board.commit(m.remove, m.add);
   // a new name or paper there, where they were not changed here
   if (data.name !== g.name && meta.name === g.name) { meta.name = data.name; meta.nameV = replica.tick(); showMeta(); session?.renamed(); }
@@ -910,19 +966,39 @@ const conflictNote = (m) => (m.conflicts ? ` ${m.conflicts} item(s) changed on b
 
 /** Write the board to its file (`g`), taking in first what was committed there meanwhile. */
 async function ghWrite(g, message) {
+  if (readOnly()) throw viewOnly();
+  const m0 = meta;
   finishEdit();
   await flush();
+  ghStill();
   for (let attempt = 0; ; attempt++) {
     const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    ghStill();
     let note = '';
     if (remote && remote.sha !== g.sha) note = ` Merged with what was committed there meanwhile.${conflictNote(await mergeIn(g, remote))}`;
+    // what is written, and then recorded as written, is taken once
     const items = editor.board.all();
-    const svg = await boardSVG(items);
+    const look = boardLook();
+    // a picture whose bytes have not come here is taken from the file, or the commit waits:
+    // a file without it would delete it everywhere at the next merge
+    let missing = await missingAssets(items);
+    if (missing.length && remote) {
+      const there = readAssets(remote.text);
+      for (const id of missing) if (there.has(id)) await keepAsset(there.get(id));
+      missing = await missingAssets(items);
+    }
+    ghStill();
+    if (missing.length) {
+      fetchMissing(items);
+      throw new Error(`${missing.length} picture(s) on this board have not reached this browser yet: commit again once they have (or remove them).`);
+    }
+    const svg = await boardSVG(items, look);
+    ghStill();
     try {
       const r = await gh.putFile(g.owner, g.repo, g.path, { text: svg, message, branch: g.branch, sha: remote?.sha });
-      Object.assign(g, { sha: r.sha, base: fingerprint(items), name: meta.name, background: renderer.background, surface: surfaceOf(), at: Date.now() });
-      meta.github = g;
-      await store.putBoard({ ...meta });
+      // `base`: what the file holds as read back, so that an item it could not keep counts as not there yet
+      Object.assign(g, { sha: r.sha, base: fingerprint(fromSVG(svg, { keep: true }).items), ...look, at: Date.now() });
+      await saveLink(m0, g);
       toast(`Committed to ${g.owner}/${g.repo}.${note}`, note ? 8000 : 4000);
       return;
     } catch (e) {
@@ -943,6 +1019,7 @@ function ghSaveNew() {
     if (!isSafeRef(branch)) throw new Error(`“${branch}” cannot be a branch.`);
     const g = { owner: repo.owner, repo: repo.name, branch, path, sha: null, base: null, name: meta.name, background: renderer.background, surface: surfaceOf() };
     const there = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    ghStill();
     if (there && !confirm(`${path} is already in ${repo.full}. Put this board together with the one there?`)) return;
     await ghWrite(g, `Add ${meta.name}`);
   });
@@ -951,8 +1028,7 @@ function ghSaveNew() {
 async function pullFrom(g, remote) {
   const m = await mergeIn(g, remote);
   g.at = Date.now();
-  meta.github = g;
-  await store.putBoard({ ...meta });
+  await saveLink(meta, g);
   toast(`Took in the changes from GitHub.${conflictNote(m)}`, m.conflicts ? 8000 : 4000);
 }
 
@@ -962,6 +1038,7 @@ function ghCommit() {
     if (!g) return;
     if (!changedSinceSync(g)) {
       const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+      ghStill();
       if (remote) {
         if (remote.sha !== g.sha) await pullFrom(g, remote);
         else toast('Nothing to commit: the board is as on GitHub.');
@@ -979,6 +1056,7 @@ function ghPull(quiet = false) {
     const g = meta.github;
     if (!g) return;
     const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    ghStill();
     if (!remote) { if (!quiet) toast(`${g.path} is not in ${g.owner}/${g.repo} (${g.branch}) any more. Commit to write it again.`, 8000); return; }
     if (remote.sha === g.sha) { if (!quiet) toast('Nothing new on GitHub.'); return; }
     await pullFrom(g, remote);
@@ -987,7 +1065,7 @@ function ghPull(quiet = false) {
 
 /** A linked board was opened, or the sign-in came: catch up with GitHub, quietly. */
 function ghCheck() {
-  if (gh && meta?.github && navigator.onLine !== false) ghPull(true);
+  if (gh && meta?.github && !readOnly() && navigator.onLine !== false) ghPull(true);
 }
 
 function ghUnlink() {
@@ -1390,6 +1468,7 @@ async function addImageFiles(files, at = null) {
 
 /** What was last copied from a board here: the clipboard holds this marker for it. */
 let copyMark = null;
+const COPY_MARK = /^whiteboard:[a-z0-9]{12}$/;
 
 function onCopy(e, cut = false) {
   if (typing(document.activeElement) || !editor.selection.size) return;
@@ -1409,6 +1488,8 @@ function onPaste(e) {
   const at = editor.pointer;
   if (files.length) { addImageFiles(files, at); return; }
   if (text && text === copyMark) { editor.paste(); return; }
+  // the marker of a copy made in another tab, or before a reload: its items are not here
+  if (COPY_MARK.test(text)) { toast('What was copied in another tab cannot be pasted here: copy it again in this one.'); return; }
   if (text.trim()) {
     // text from elsewhere: a text box with it, under the pointer
     if (text.length > MAX_TEXT) {

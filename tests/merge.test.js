@@ -97,3 +97,29 @@ test('an item written to a file and read back (keeping ids) hashes the same', as
   const back = fromSVG(toSVG(items, {}, assets), { keep: true }).items;
   assert.deepEqual(fingerprint(back), fingerprint(items));
 });
+
+test('a commit records what the file holds as read back: an item it could not keep is not deleted by the next merge', async () => {
+  const { toSVG, fromSVG } = await import('../src/svgfile.js');
+  const { makeImage } = await import('../src/board.js');
+  const A = 'a'.repeat(64), B = 'b'.repeat(64);
+  const url = 'data:image/png;base64,iVBORw0KGgo=';
+  const items = [
+    pen('s', 0, 1),
+    makeStroke({ id: 'h', tool: 'highlighter', color: '#ffd400', size: 12.5, pts: [0, 0, 0.3, 7.25, 3.5, 0.9], z: 2 }),
+    transformItem(makeText({ id: 't', x: 1.5, y: 2, text: 'x $a^2$', size: 20, color: '#1f5fbf', w: 50.25, h: 26, z: 3 }), 1.5, 3, 4, 30),
+    makeImage({ id: 'p', x: 0, y: 50, w: 100, h: 80, asset: A, rot: 90, z: 4 }),
+  ];
+  const back = (list, assets) => fingerprint(fromSVG(toSVG(list, {}, assets), { keep: true }).items);
+  // what the file holds, read back, is what the board holds: the board is in step with it
+  assert.deepEqual(back(items, new Map([[A, url]])), fingerprint(items));
+  // a picture whose bytes were missing is not in the file: the base says so, and the merge
+  // with a later version of the file keeps it here (to be written next time) instead of deleting it
+  const lost = makeImage({ id: 'q', x: 0, y: 0, w: 10, h: 10, asset: B, z: 5 });
+  const base = back([...items, lost], new Map([[A, url]]));
+  assert.equal(base.q, undefined);
+  const later = fromSVG(toSVG([...items, pen('n', 70, 6)], {}, new Map([[A, url]])), { keep: true }).items;
+  const m = merge3(base, [...items, lost], later);
+  assert.deepEqual(m.remove, []);
+  assert.deepEqual(m.add.map((it) => it.id), ['n']);
+  assert.ok(m.items.some((it) => it.id === 'q'));
+});
