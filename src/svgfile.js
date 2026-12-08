@@ -10,7 +10,7 @@
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
 import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
-import { parseRich, toXML } from './math.js';
+import { parseRich, toXML, esc } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
 export const FORMAT = 'whiteboard';
@@ -30,7 +30,7 @@ const MAX_POINTS = 3 * 100000;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ASSET = /^[0-9a-f]{64}$/;
 
-const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const xml = esc;
 const num = (v) => String(Math.round(v * 100) / 100);
 
 /** A text box as XHTML; `color`: as it is shown (surface.js's inkOn), its own by default. */
@@ -132,8 +132,9 @@ export function readAssets(text) {
   for (const m of text.matchAll(/<image\b[^>]*>/g)) {
     const tag = m[0];
     const id = /\bid="asset-([0-9a-f]{64})"/.exec(tag)?.[1];
-    const href = /\bhref="data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})"/.exec(tag);
-    if (id && href) out.set(id, { type: href[1], base64: href[2] });
+    // base64 that atob reads: whole groups of 4, the last one maybe short or padded
+    const href = /\bhref="data:(image\/(?:png|jpeg|gif|webp));base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?)"/.exec(tag);
+    if (id && href && href[2]) out.set(id, { type: href[1], base64: href[2] });
   }
   return out;
 }

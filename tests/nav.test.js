@@ -17,4 +17,9 @@ test('file names', () => {
   assert.equal(fileName('...'), 'whiteboard.svg');
   assert.equal(fileName('  '), 'whiteboard.svg');
   assert.equal(fileName('Příliš žluťoučký'), 'Příliš žluťoučký.svg');
+  // a cut does not leave half an emoji, which encodeURIComponent refuses
+  const f = fileName('a'.repeat(119) + '😀 notes');
+  assert.equal(f, 'a'.repeat(119) + '.svg');
+  encodeURIComponent(f);
+  assert.equal(fileName('a'.repeat(118) + '😀 notes'), 'a'.repeat(118) + '😀.svg');
 });

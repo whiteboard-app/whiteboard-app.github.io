@@ -233,11 +233,23 @@ const OPEN = new Set(['(', '[', '{', '⟨', '⌊', '⌈']);
 const CLOSE = new Set([')', ']', '}', '⟩', '⌋', '⌉']);
 const CHAR_OPS = { '-': '−', '*': '∗', "'": '′' };
 
+// how deep groups and commands may nest: deeper, the formula is shown as an error, rather
+// than overflowing the stack here and in everything that walks the tree
+const MAX_DEPTH = 64;
+class TooDeep extends Error {}
+
 class Parser {
   constructor(tokens, display) {
     this.t = tokens;
     this.i = 0;
     this.display = display;
+    this.depth = 0;
+  }
+
+  /** `f()` one level deeper (every recursion goes through atom or arg). */
+  nested(f) {
+    if (++this.depth > MAX_DEPTH) throw new TooDeep();
+    try { return f(); } finally { this.depth--; }
   }
 
   skip() { while (this.t[this.i]?.space) this.i++; }
@@ -288,10 +300,13 @@ class Parser {
     return out;
   }
 
-  /** A command's argument: a {group}, or a single token. */
-  arg() {
+  /** A command's argument: a {group}, or a single token (one digit, as in \\frac12). */
+  arg() { return this.nested(() => this.arg1()); }
+
+  arg1() {
     const t = this.peek();
     if (!t) return el('mrow');
+    if (t.num?.length > 1) this.t.splice(this.i, 1, { num: t.num[0] }, ...tokenize(t.num.slice(1)));
     if (t.ch === '{') {
       this.i++;
       const c = this.seq((x) => x.ch === '}');
@@ -320,7 +335,9 @@ class Parser {
     return null;
   }
 
-  atom() {
+  atom() { return this.nested(() => this.atom1()); }
+
+  atom1() {
     const t = this.next();
     if (!t) return null;
     if (t.ch === '{') {
@@ -488,10 +505,15 @@ function clean(n) {
  */
 export function latex(src, display = false) {
   const p = new Parser(tokenize(src), display);
-  const c = [];
-  while (p.i < p.t.length) {
-    c.push(...p.seq());
-    if (p.i < p.t.length) p.i++; // a stray closing brace or \right
+  let c = [];
+  try {
+    while (p.i < p.t.length) {
+      c.push(...p.seq());
+      if (p.i < p.t.length) p.i++; // a stray closing brace or \right
+    }
+  } catch (e) {
+    if (!(e instanceof TooDeep)) throw e;
+    c = [el('mtext', [src], { class: 'wb-err' })];
   }
   const math = el('math', [row(c.length ? c : [el('mrow')])].map(clean));
   if (display) math.a = { display: 'block' };
@@ -538,7 +560,11 @@ export function parseRich(src) {
   return out;
 }
 
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// what XML forbids even as &#…;: control characters, U+FFFE, U+FFFF and lone surrogates
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Text or an attribute value as XML: escaped, and without the characters XML cannot hold. */
+export const esc = (s) => String(s).replace(NOT_XML, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** A MathML tree as XML (for a file). */
 export function toXML(n) {
