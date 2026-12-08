@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  pixelSize,
   widthAt, quantize, fmt, strokeRuns, strokeBBox, distToSegment, strokeHitsCircle,
   strokeHitsSweep, pointInPolygon, strokeInLasso, intersects, union, pointsBBox,
 } from '../src/geometry.js';
@@ -137,4 +138,16 @@ test('the partial eraser: untouched, cut, taken whole', async () => {
   const sq = [0, 0, 10, 0, 10, 10, 0, 10];
   assert.ok(itemInLasso({ kind: 'text', bbox: [2, 2, 8, 8] }, sq));
   assert.ok(!itemInLasso({ kind: 'image', bbox: [8, 8, 30, 30] }, sq));
+});
+
+test('a picture of a big board is made small enough for any browser (iOS: 4096 × 4096 pixels)', () => {
+  const MAX = 4096 * 4096;
+  for (const [w, h, s] of [[4064, 3064, 2], [1464, 1464, 3], [2100, 2100, 2], [100000, 50, 2], [3, 3, 2]]) {
+    const [W, H] = pixelSize(w, h, s, MAX, 16384);
+    assert.ok(W * H <= MAX && W <= 16384 && H <= 16384, `${w}×${h}: ${W}×${H}`);
+    assert.ok(Math.abs(W / H - w / h) / (w / h) < 0.05 || W === 16384 || H < 5, `${w}×${h}: ${W}×${H}`);
+  }
+  // a small board keeps its scale
+  assert.deepEqual(pixelSize(1000, 800, 3, MAX, 16384), [3000, 2400]);
+  assert.deepEqual(pixelSize(1464, 1464, 3, MAX, 16384), [4096, 4096]);
 });

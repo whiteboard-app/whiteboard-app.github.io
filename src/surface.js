@@ -94,3 +94,16 @@ export function inkOn(color, surface) {
   memo.set(key, out);
   return out;
 }
+
+/**
+ * A highlighter's colour already mixed into the bare surface (multiplied on paper, screened
+ * on the blackboard), for drawing where there is nothing beneath it yet: a tile is
+ * transparent, and a blend over nothing is just the colour, which on the blackboard would
+ * come out darker than over the board itself (and in files).
+ */
+export function highlightOn(color, surface) {
+  if (typeof color !== 'string' || !HEX.test(color)) return color;
+  const look = lookOf(surface);
+  const f = rgbOf(look.fill);
+  return hexOf(rgbOf(color).map((c, i) => (look.blend === 'screen' ? c + f[i] - (c * f[i]) / 255 : (c * f[i]) / 255)));
+}

@@ -15,6 +15,7 @@ import { RelayTransport, TabTransport, both } from './net.js';
 import { relayFor, GITHUB_APP } from './config.js';
 import { newSecrets, linkKey, passwordKey, passwordCheck, exportKey, signingKey, verifyingKey } from './crypto.js';
 import { fit } from './camera.js';
+import { pixelSize } from './geometry.js';
 import { hsvToHex, hexToHsv, normalHex, wheelAt, wheelPoint, remember } from './colorwheel.js';
 import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
@@ -192,6 +193,7 @@ async function openBoard(id) {
   finishEdit();
   applySurface();
   editor.setBoard(board, m.camera ?? centred());
+  renderer.forgetBitmaps();
   renderer.invalidateAll();
   localStorage.setItem(LAST, id);
   showMeta();
@@ -606,7 +608,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-const MAX_PIXELS = 36e6; // a .png or .pdf of a big board is drawn smaller than this
+const MAX_PIXELS = 4096 * 4096; // a .png or .pdf of a big board is drawn smaller: the most a canvas can hold on iOS
 const MAX_CANVAS = 16384; // the widest canvas browsers take
 
 /** Save the board as a file: 'svg', 'png' or 'pdf'. */
@@ -618,8 +620,7 @@ async function exportAs(kind) {
   const svg = await boardSVG(items);
   if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(meta.name)); return; }
   const [, , w, h] = boardBox(items);
-  const scale = Math.min(kind === 'pdf' ? 3 : 2, Math.sqrt(MAX_PIXELS / (w * h)), MAX_CANVAS / w, MAX_CANVAS / h);
-  const W = Math.max(1, Math.round(w * scale)), H = Math.max(1, Math.round(h * scale));
+  const [W, H] = pixelSize(w, h, kind === 'pdf' ? 3 : 2, MAX_PIXELS, MAX_CANVAS);
   try {
     const canvas = await rasterize(svg, W, H);
     if (kind === 'png') {
@@ -658,6 +659,7 @@ async function readBoardFile(text, keep = false) {
     const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
     const real = await sha256(bytes);
     await store.putAsset({ id: real, blob: new Blob([bytes], { type }) });
+    renderer.forgetBitmap(real); // if it was missing here, it is not now
     rename.set(id, real);
   }
   data.items = data.items.map((it) => (it.kind === 'image' ? makeItem({ ...it, asset: rename.get(it.asset) }) : it));

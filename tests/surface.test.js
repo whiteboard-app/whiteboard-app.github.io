@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inkOn, contrast, LOOK } from '../src/surface.js';
+import { inkOn, contrast, LOOK, highlightOn } from '../src/surface.js';
 import { PEN_COLORS, HIGHLIGHTER_COLORS } from '../src/editor.js';
 
 test('on paper, the pens show as they are', () => {
@@ -43,4 +43,22 @@ test('there and back: black ink drawn, shown on the blackboard, is still black o
 test('anything that is not a #rrggbb colour is left alone', () => {
   assert.equal(inkOn('red', 'blackboard'), 'red');
   assert.equal(inkOn(undefined, 'blackboard'), undefined);
+});
+
+test('a highlight in a (transparent) tile comes out as it does over the board and in files', () => {
+  // a tile holds the colour at HIGHLIGHT_OPACITY and is pasted over the fill; over the board
+  // itself, and in files, the colour is blended (screen, multiply) with the fill
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const blend = { screen: (c, f) => c + f - (c * f) / 255, multiply: (c, f) => (c * f) / 255 };
+  for (const surface of ['paper', 'blackboard']) {
+    const look = LOOK[surface], f = rgb(look.fill);
+    for (const c of ['#1c7ed6', '#ffd43b', '#e03131']) {
+      const tile = rgb(highlightOn(c, surface)).map((v, i) => 0.5 * v + 0.5 * f[i]);
+      const board = rgb(c).map((v, i) => 0.5 * blend[look.blend](v, f[i]) + 0.5 * f[i]);
+      tile.forEach((v, i) => assert.ok(Math.abs(v - board[i]) <= 0.5, `${surface} ${c}: ${tile} vs ${board}`));
+    }
+  }
+  // blue on the blackboard: about rgb(42,95,130), not the darker rgb(29,85,127)
+  const blue = rgb(highlightOn('#1c7ed6', 'blackboard')).map((v, i) => 0.5 * v + 0.5 * rgb(LOOK.blackboard.fill)[i]);
+  [42, 95, 130].forEach((v, i) => assert.ok(Math.abs(blue[i] - v) <= 1, `${blue}`));
 });
