@@ -66,6 +66,7 @@ export function fileName(name, ext = 'svg') {
     .trim()
     .replace(/^\.+/, '')
     .slice(0, 120)
+    .replace(/[\uD800-\uDBFF]$/, '') // not half an emoji
     .trim();
   return `${base || 'whiteboard'}.${ext}`;
 }

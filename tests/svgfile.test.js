@@ -86,6 +86,27 @@ test('pictures without their data, or of other types, are left out', () => {
   assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="data:image/svg+xml;base64,PHN2Zz4="/></svg>`).items.length, 0);
   assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="javascript:alert(1)"/></svg>`).items.length, 0);
   assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="data:image/png;base64,${PNG}"/></svg>`).items.length, 1);
+  // base64 that atob would refuse: that picture is left out, the rest of the file is read
+  const line = { tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 10, 10, 0.5] };
+  const both = `<metadata id="whiteboard"><![CDATA[${JSON.stringify({ format: 'whiteboard', version: 2, items: [img, line] })}]]></metadata>`;
+  for (const bad of ['AAAAA', 'AAA==', 'A', 'AA=A', '']) {
+    const back = fromSVG(`<svg>${both}<image id="asset-${A}" href="data:image/png;base64,${bad}"/></svg>`);
+    assert.deepEqual(back.items.map((it) => it.kind), ['stroke'], bad);
+  }
+  for (const good of ['AAA', 'AA==', 'AAA=', 'AAAA']) {
+    const back = fromSVG(`<svg>${both}<image id="asset-${A}" href="data:image/png;base64,${good}"/></svg>`);
+    assert.equal(back.items.length, 2, good);
+    atob(back.assets.get(A).base64);
+  }
+});
+
+test('characters XML cannot hold are left out of the file', () => {
+  const it = readItem({ kind: 'text', x: 0, y: 0, w: 10, h: 10, size: 16, color: '#000000', text: 'page 1\fpage 2\u000b$x\u0001$' }, 1);
+  const svg = toSVG([it], { name: 'a\u0001b\uFFFE' });
+  assert.doesNotMatch(svg.replace(/<!\[CDATA\[[\s\S]*?\]\]>/, ''), /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/);
+  assert.match(svg, /<title>ab<\/title>/);
+  assert.match(svg, />page 1page 2</);
+  assert.equal(fromSVG(svg).items[0].text, it.text, 'the board data keeps the text as it was');
 });
 
 test('text and pictures from a file are checked', () => {

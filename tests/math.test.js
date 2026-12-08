@@ -28,7 +28,12 @@ test('big operators take limits above and below when displayed', () => {
 
 test('fractions, roots, binomials', () => {
   assert.equal(m('\\frac{a}{b}'), '<mfrac><mi>a</mi><mi>b</mi></mfrac>');
-  assert.equal(m('\\frac12'), '<mfrac><mn>12</mn><mrow></mrow></mfrac>'); // digits run together, as tokens
+  // an argument without braces is one digit, as in LaTeX
+  assert.equal(m('\\frac12'), '<mfrac><mn>1</mn><mn>2</mn></mfrac>');
+  assert.equal(m('\\frac12 x'), '<mrow><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi></mrow>');
+  assert.equal(m('x^23'), '<mrow><msup><mi>x</mi><mn>2</mn></msup><mn>3</mn></mrow>');
+  assert.equal(m('\\sqrt2.5'), '<mrow><msqrt><mn>2</mn></msqrt><mo>.</mo><mn>5</mn></mrow>');
+  assert.equal(m('x^{23}+12'), '<mrow><msup><mi>x</mi><mn>23</mn></msup><mo>+</mo><mn>12</mn></mrow>');
   assert.equal(m('\\frac a b'), '<mfrac><mi>a</mi><mi>b</mi></mfrac>');
   assert.equal(m('\\sqrt{x}'), '<msqrt><mi>x</mi></msqrt>');
   assert.equal(m('\\sqrt[3]{x}'), '<mroot><mi>x</mi><mn>3</mn></mroot>');
@@ -114,4 +119,17 @@ test('tokens', () => {
   assert.deepEqual(tokenize('\\begin{pmatrix}'), [{ begin: 'pmatrix' }]);
   assert.deepEqual(tokenize('\\,'), [{ cmd: ',' }]);
   assert.deepEqual(tokenize('𝔸'), [{ ch: '𝔸' }]);
+});
+
+test('maths nested too deep is shown as an error, not a stack overflow', () => {
+  for (const src of ['{'.repeat(3000), '\\sqrt'.repeat(3000), '\\frac'.repeat(3000), '\\left('.repeat(3000), '^{'.repeat(3000)]) {
+    assert.match(m(src), /^<mtext class="wb-err">/, src.slice(0, 10));
+  }
+  assert.doesNotMatch(m('{'.repeat(20) + 'x' + '}'.repeat(20)), /wb-err/);
+  assert.ok(toXML(parseRich('$' + '{'.repeat(3000) + '$')[0].math).length > 3000);
+});
+
+test('text is escaped, without the characters XML cannot hold', () => {
+  assert.equal(toXML(latex('\\text{a\fb\u0001<\uFFFF\uD83D}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>ab&lt;</mtext></math>');
+  assert.equal(toXML(latex('\\text{😀}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>😀</mtext></math>');
 });
