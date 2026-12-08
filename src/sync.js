@@ -17,7 +17,13 @@ import { readItem } from './svgfile.js';
 export const cmp = (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
 
 const ID = /^[a-z0-9]{1,40}$/;
-const validVersion = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && v[0] >= 0 && typeof v[1] === 'string' && v[1].length <= 40;
+// Counters stay far below 2^53, so that the next stamp is always a safe integer; and a stamp
+// from elsewhere may be at most AHEAD past this browser's clock (no browser makes that many
+// changes), so that one peer cannot use the counters up and stop everyone's changes.
+const MAX_CLOCK = 2 ** 52;
+const AHEAD = 2 ** 32;
+/** A well-formed version stamp. */
+export const validVersion = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && v[0] >= 0 && v[0] <= MAX_CLOCK && typeof v[1] === 'string' && v[1].length <= 40;
 
 /** An item from another browser, checked like one from a file, keeping its id and place. */
 export function checkItem(raw, id) {
@@ -39,7 +45,9 @@ export class Replica {
     for (const v of [...versions.values(), ...tombs.values()]) this.see(v);
   }
 
-  see(v) { if (v[0] > this.clock) this.clock = v[0]; }
+  see(v) { if (validVersion(v) && v[0] > this.clock) this.clock = v[0]; }
+  /** May a stamp from elsewhere be taken: well-formed, and not absurdly far ahead? */
+  accepts(v) { return validVersion(v) && v[0] <= this.clock + AHEAD; }
   tick() { return /** @type {Version} */ ([++this.clock, this.peer]); }
   version(id) { return this.versions.get(id) ?? this.tombs.get(id) ?? null; }
 
@@ -77,7 +85,7 @@ export class Replica {
     const removed = [], added = [];
     if (!Array.isArray(entries)) return { removed, added };
     for (const e of entries) {
-      if (!e || typeof e.id !== 'string' || !ID.test(e.id) || !validVersion(e.v)) continue;
+      if (!e || typeof e.id !== 'string' || !ID.test(e.id) || !this.accepts(e.v)) continue;
       const cur = this.version(e.id);
       if (cur && cmp(e.v, cur) <= 0) continue;
       if (e.item === null) {

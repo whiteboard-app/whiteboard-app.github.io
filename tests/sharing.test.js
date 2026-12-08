@@ -330,3 +330,124 @@ test('the board\'s name travels, the later one wins', async () => {
   await settle();
   assert.equal(titles.a[0], 'Linear algebra');
 });
+
+// ---- review fixes ----------------------------------------------------------------------
+
+test('a session that is closing takes nothing more: no frame reaches the board opened next', async () => {
+  const s = await newSecrets();
+  const frames = [];
+  const a = new Session({ peer: 'a', name: 'a', transport: { send: (b) => frames.push(b), onmessage: null }, ...(await keysFor(s)), snapshot: () => [], apply() {} });
+  await a.changed(new Replica('a').local({ removed: [], added: [stroke(0)] }));
+  const t = { send() {}, onmessage: null };
+  const applied = [];
+  const b = new Session({ peer: 'b', name: 'b', transport: t, ...(await keysFor(s)), snapshot: () => [], apply: (e) => applied.push(e) });
+  const deliver = t.onmessage;
+  deliver(frames[0]); // being checked and read when the board is switched
+  const closing = b.close();
+  deliver(frames[0]); // and one more, still on its way
+  await closing; await b.in;
+  assert.deepEqual(applied, []);
+  assert.equal(t.onmessage, null);
+});
+
+test('frames that are not ciphertext (noise, a tab not shared yet) do not say the key is wrong', async () => {
+  const s = await newSecrets();
+  const t = { send() {}, onmessage: null };
+  const troubles = [];
+  const me = new Session({ peer: 'me', name: 'me', transport: t, ...(await keysFor(s)), snapshot: () => [], apply() {}, onTrouble: (w) => troubles.push(w) });
+  t.onmessage(new Uint8Array(18).fill(7));
+  t.onmessage(new Uint8Array([0, ...new TextEncoder().encode(JSON.stringify({ t: 'aw', from: 'tabB', aw: { c: [1, 2] } }))]));
+  await me.in;
+  assert.deepEqual(troubles, []);
+  // a message under another key does
+  const other = await newSecrets();
+  t.onmessage(new Uint8Array([0, ...(await encrypt(await linkKey(other.key), new TextEncoder().encode('{"t":"aw"}')))]));
+  await me.in;
+  assert.deepEqual(troubles, ['unreadable']);
+});
+
+test('changes stamped while there is no session win over the old copies once connected', () => {
+  const st = stroke(0);
+  const a = new Replica('a'), b = new Replica('b');
+  b.remote(a.local({ removed: [], added: [st] }));
+  // b moves the stroke while locked (no session): stamped all the same
+  const moved = makeStroke({ ...plain(st), pts: [100, 0, 0.5, 110, 0, 0.5] });
+  b.local({ removed: [st], added: [moved] });
+  assert.equal(a.remote(b.snapshot([moved])).added.length, 1);
+  assert.equal(b.remote(a.snapshot([moved])).added.length, 0);
+});
+
+test('a picture that did not come is asked for again: later, on reconnecting, when a new peer comes', async () => {
+  const sent = [];
+  let now = 0;
+  const t = { send: (f) => sent.push(JSON.parse(new TextDecoder().decode(f.subarray(1)))), onmessage: null };
+  const s = new Session({ peer: 'a', name: 'A', transport: t, snapshot: () => [], apply() {}, now: () => now });
+  const h = 'a'.repeat(64);
+  await s.want([h]);
+  await s.want([h]);
+  assert.equal(sent.filter((m) => m.t === 'need').length, 1, 'not twice at once');
+  await s.start();
+  assert.equal(sent.filter((m) => m.t === 'need').length, 2, 'again after reconnecting');
+  t.onmessage(new TextEncoder().encode('\0' + JSON.stringify({ t: 'aw', from: 'b', aw: null })));
+  await s.in; await s.out;
+  assert.equal(sent.filter((m) => m.t === 'need').length, 3, 'again when someone new comes');
+  now = 60000;
+  s.peers.get('b').seen = now;
+  s.tick(); await s.out;
+  assert.equal(sent.filter((m) => m.t === 'need').length, 4, 'again after a while');
+  assert.deepEqual(sent.at(-1).ids, [h]);
+});
+
+test('version stamps: none absurdly far ahead, so the clock cannot be used up; the title is checked too', async () => {
+  const c = new Replica('c');
+  assert.equal(c.remote([{ id: 'x1', v: [Number.MAX_SAFE_INTEGER, 'evil'], item: plain(stroke(0)) }]).added.length, 0);
+  assert.equal(c.remote([{ id: 'x2', v: [2 ** 40, 'evil'], item: plain(stroke(0)) }]).added.length, 0);
+  assert.equal(c.remote([{ id: 'x3', v: [1000, 'b'], item: plain(stroke(0)) }]).added.length, 1);
+  assert.ok(Number.isSafeInteger(c.tick()[0]));
+  assert.ok(!c.accepts([1e300, '']) && !c.accepts(['9e99', '']));
+  // a stored stamp that is not one does not move the clock
+  const r = new Replica('r', { versions: new Map([['y', [Number.MAX_SAFE_INTEGER, 'e']]]) });
+  assert.deepEqual(r.tick(), [1, 'r']);
+  // a title whose version is not a version is not taken
+  const t = { send() {}, onmessage: null };
+  const titles = [];
+  new Session({ peer: 'me', name: 'me', transport: t, snapshot: () => [], apply() {}, onTitle: (x) => titles.push(x) });
+  const send = (title) => t.onmessage(new TextEncoder().encode('\0' + JSON.stringify({ t: 'ops', from: 'b', entries: [], title })));
+  send(['Evil', [1e300, '']]); send(['Evil', ['9e99', '']]); send(['Fine', [3, 'b']]);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(titles, [['Fine', [3, 'b']]]);
+});
+
+test('pieces: none longer than a piece, only a few frames at a time, and none kept for long', async () => {
+  const t = { send() {}, onmessage: null };
+  let now = 0;
+  const s = new Session({ peer: 'p', name: 'a', transport: t, snapshot: () => [], apply() {}, now: () => now });
+  const piece = (k, size, i = 0, n = 3) => { const f = new Uint8Array(13 + size); f[0] = 2; f[1] = k; f[10] = i; f[12] = n; return f; };
+  t.onmessage(piece(1, 1 << 20)); // longer than a piece
+  t.onmessage(piece(2, 100)); // not the last, and short
+  await s.in;
+  assert.equal(s.pieces.size, 0);
+  for (let k = 0; k < 20; k++) t.onmessage(piece(k, 192 * 1024));
+  await s.in;
+  assert.ok(s.pieces.size <= 8);
+  now = 10 * 60 * 1000;
+  s.tick();
+  assert.equal(s.pieces.size, 0);
+});
+
+test('a hello sent again and again (replayed) is answered once, then once more a little later', async () => {
+  const s = await newSecrets();
+  const rec = [];
+  const a = new Session({ peer: 'a', name: 'a', transport: { send: (b) => rec.push(b), onmessage: null }, ...(await keysFor(s)), snapshot: () => [], apply() {} });
+  await a.start();
+  let states = 0;
+  const t = { send() { states++; }, onmessage: null };
+  const b = new Session({ peer: 'b', name: 'b', transport: t, ...(await keysFor(s)), snapshot: () => [], apply() {} });
+  for (let i = 0; i < 100; i++) t.onmessage(rec[0]);
+  await b.in; await b.out;
+  assert.equal(states, 1);
+  await new Promise((r) => setTimeout(r, 2100));
+  await b.out;
+  assert.equal(states, 2);
+  await b.close();
+});
