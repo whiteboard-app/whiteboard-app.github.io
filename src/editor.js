@@ -8,7 +8,7 @@
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder, covers } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
@@ -168,7 +168,7 @@ export class Editor {
         this.#setHidden(new Set(this.selection));
       } else if (handle === 'scale') {
         // the handle: scale about the opposite corner
-        this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1 };
+        this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1, ...this.#scaleLimits() };
         this.#setHidden(new Set(this.selection));
       } else if (box && contains(inflate(box, pad), wx, wy)) {
         this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
@@ -228,7 +228,7 @@ export class Editor {
       case 'scale': {
         const [ax, ay] = g.anchor, [cx, cy] = g.corner;
         const diag = (cx - ax) + (cy - ay);
-        g.f = diag > 0 ? Math.max(0.05, ((wx - g.start[0]) + (wy - g.start[1]) + diag) / diag) : 1;
+        g.f = diag > 0 ? Math.min(g.hi, Math.max(g.lo, ((wx - g.start[0]) + (wy - g.start[1]) + diag) / diag)) : 1;
         break;
       }
       case 'rotate': {
@@ -247,11 +247,13 @@ export class Editor {
 
   /** @param {PointerInput | null} e */
   pointerUp(e) {
-    const g = this.gesture;
-    if (!g) return;
+    if (!this.gesture) return;
+    // the last move can still turn a press into a drag
     if (e) this.pointerMove(e);
+    const g = this.gesture;
     this.gesture = null;
     if (g.kind === 'press') {
+      if (!e) return; // taken away: no click
       const item = g.item.kind === 'text' ? this.board.get(g.item.id) : null;
       const [wx, wy] = g.start;
       this.emit('edit', item ? { item } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
@@ -277,6 +279,21 @@ export class Editor {
 
   /** The gesture was taken away (the window lost the pointer): keep what was drawn. */
   pointerCancel() { this.pointerUp(null); }
+
+  /**
+   * How far the selection can be resized, [lo, hi], so that what it holds stays within what a
+   * board file may hold: strokes and text no thicker or bigger than the limits, pictures not
+   * shrunk to nothing. Never so as to keep it from staying as it is.
+   */
+  #scaleLimits() {
+    let lo = 0.05, hi = Infinity;
+    for (const it of this.#selected()) {
+      if (it.kind === 'stroke') hi = Math.min(hi, MAX_STROKE_SIZE / it.size);
+      else if (it.kind === 'text') hi = Math.min(hi, MAX_TEXT_SIZE / it.size);
+      else lo = Math.max(lo, 0.01 / Math.min(it.w, it.h));
+    }
+    return { lo: Math.min(1, lo), hi: Math.max(1, hi) };
+  }
 
   /** A move, resize or turn as p ↦ f·R(rot)·p + t: [f, tx, ty, rot] (rot in degrees). */
   #transformOf(g) {
@@ -438,6 +455,8 @@ export class Editor {
    */
   commitText(old, fields) {
     const current = old ? this.board.get(old.id) : null;
+    // no longer than a board file may hold (ui.js cuts it first, to measure what is kept)
+    if (fields.text.length > MAX_TEXT) fields = { ...fields, text: fields.text.slice(0, MAX_TEXT) };
     if (!fields.text.trim()) {
       if (current) this.board.commit([current], []);
       return null;

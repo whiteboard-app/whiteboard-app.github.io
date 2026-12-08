@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Editor } from '../src/editor.js';
-import { Board, makeStroke, makeText, makeImage } from '../src/board.js';
+import { Board, makeStroke, makeText, makeImage, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
+import { readItem } from '../src/svgfile.js';
 
 function setup(items = []) {
   const ed = new Editor(new Board(items));
@@ -468,4 +469,56 @@ test('a turned text box is hit where it is drawn, and keeps its turn when edited
   assert.equal(ed.textAt(150, 115), null);
   const edited = ed.commitText(t, { x: t.x, y: t.y, text: 'hello there', size: 24, color: '#000000', w: 150, h: 30 });
   assert.equal(edited.rot, 90);
+});
+
+test('the handle cannot make a stroke thicker than a board file may hold, nor a picture vanish', () => {
+  const s = makeStroke({ id: 'h', tool: 'highlighter', color: '#ffd43b', size: 32, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('lasso');
+  ed.setSelection(['h']);
+  for (let k = 0; k < 3; k++) {
+    const b = ed.selectionBox(), [hx, hy] = [b[2] + 5, b[3] + 5];
+    ed.pointerDown({ x: hx, y: hy, button: 0 });
+    ed.pointerUp({ x: hx + 400, y: hy + 400 });
+  }
+  const it = ed.board.get('h');
+  assert.ok(it.size <= MAX_STROKE_SIZE && it.size > 900, `${it.size}`);
+  assert.ok(readItem(plain(it), 1));
+
+  const ed2 = setup([makeImage({ id: 'i', x: 0, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: 1 })]);
+  ed2.setTool('lasso');
+  for (let k = 0; k < 6; k++) {
+    ed2.setSelection(['i']);
+    const b = ed2.selectionBox(), [hx, hy] = [b[2] + 5, b[3] + 5];
+    ed2.pointerDown({ x: hx, y: hy, button: 0 });
+    ed2.pointerUp({ x: hx - 1000, y: hy - 1000 });
+  }
+  const im = ed2.board.get('i');
+  assert.ok(im.w >= 0.01 && im.h >= 0.01 && Math.abs(im.w - im.h) < 0.01, `${im.w} × ${im.h}`);
+  assert.ok(readItem(plain(im), 1));
+});
+
+test('with the text tool, a press let go far away with no move between moves the item', () => {
+  const ed = setup([makeText({ id: 't', x: 0, y: 0, text: 'hi', size: 24, color: '#000000', w: 40, h: 30, z: 1 })]);
+  const asked = [];
+  ed.on((k) => { if (k === 'edit') asked.push(k); });
+  ed.setTool('text');
+  ed.pointerDown({ x: 10, y: 10, button: 0 });
+  ed.pointerUp({ x: 200, y: 200 });
+  assert.equal(ed.board.get('t').x, 190);
+  assert.equal(ed.hidden.size, 0);
+  assert.equal(ed.selection.size, 0);
+  assert.equal(asked.length, 0);
+  // a press taken away opens no editor
+  ed.pointerDown({ x: 200, y: 200, button: 0 });
+  ed.pointerCancel();
+  assert.equal(asked.length, 0);
+  assert.equal(ed.gesture, null);
+});
+
+test('text is kept no longer than a board file may hold', () => {
+  const ed = setup();
+  const t = ed.commitText(null, { x: 0, y: 0, text: 'a'.repeat(MAX_TEXT + 5), size: 16, color: '#000000', w: 100, h: 20 });
+  assert.equal(t.text.length, MAX_TEXT);
+  assert.ok(readItem(plain(t), 1));
 });
