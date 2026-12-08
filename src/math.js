@@ -561,10 +561,11 @@ export function parseRich(src) {
 }
 
 // what XML forbids even as &#…;: control characters, U+FFFE, U+FFFF and lone surrogates
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+// (no lookbehind, which Safari has only from 16.4: a pair is matched whole and kept)
+const NOT_XML = /([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
 /** Text or an attribute value as XML: escaped, and without the characters XML cannot hold. */
-export const esc = (s) => String(s).replace(NOT_XML, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s) => String(s).replace(NOT_XML, (m, pair) => pair ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** A MathML tree as XML (for a file). */
 export function toXML(n) {

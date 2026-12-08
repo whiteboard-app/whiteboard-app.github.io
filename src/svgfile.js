@@ -61,7 +61,9 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
   const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, ...(surface !== 'paper' && { surface }), items: items.map(plain) })
     // < and > can only be inside strings, where \u003c and \u003e mean the same: so the data
     // holds no markup, and no "]]>" that would end the CDATA block
-    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+    // nor U+FFFE / U+FFFF, which XML forbids and JSON.stringify leaves as they are
+    .replace(/\uFFFE/g, '\\ufffe').replace(/\uFFFF/g, '\\uffff');
   const out = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}">`,
     `<title>${xml(name)}</title>`,

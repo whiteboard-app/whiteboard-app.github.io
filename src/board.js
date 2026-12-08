@@ -259,7 +259,9 @@ export class Board {
   /**
    * Undo (or redo) the last entry of `from` and move it to `to`. Only the items still as that
    * entry left them are put back: what another browser has changed or deleted since stays as
-   * it is now. An entry with nothing left is passed over.
+   * it is now. An entry with nothing left is passed over, and so is one that would come apart:
+   * one that replaced items by others (an erased stroke by its pieces) and of which a peer has
+   * changed something, since putting back only the rest would show some ink twice.
    */
   #step(from, to, back) {
     if (this.readOnly) return false;
@@ -269,6 +271,7 @@ export class Board {
       const keep = ({ id }) => (mine.has(id) ? this.items.get(id) === mine.get(id) : !this.items.has(id));
       const kept = { ...op, before: op.before.filter(keep), after: op.after.filter(keep) };
       if (!kept.before.length && !kept.after.length) continue;
+      if ((kept.before.length < op.before.length || kept.after.length < op.after.length) && !whole(op)) continue;
       this.#apply(back ? kept.after : kept.before, back ? kept.before : kept.after);
       to.push(kept);
       return true;
@@ -291,6 +294,16 @@ export class Board {
     for (const it of added) this.#put(it);
     for (const fn of this.listeners) fn({ removed, added, remote });
   }
+}
+
+/**
+ * Whether a history entry can be undone item by item: it changed items in place (moves,
+ * recolours, edits), or only added or only removed some.
+ */
+function whole({ before, after }) {
+  if (!before.length || !after.length) return true;
+  const ids = new Set(before.map((it) => it.id));
+  return ids.size === after.length && after.every((it) => ids.has(it.id));
 }
 
 /**

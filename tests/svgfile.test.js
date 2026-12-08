@@ -101,9 +101,12 @@ test('pictures without their data, or of other types, are left out', () => {
 });
 
 test('characters XML cannot hold are left out of the file', () => {
-  const it = readItem({ kind: 'text', x: 0, y: 0, w: 10, h: 10, size: 16, color: '#000000', text: 'page 1\fpage 2\u000b$x\u0001$' }, 1);
+  const it = readItem({ kind: 'text', x: 0, y: 0, w: 10, h: 10, size: 16, color: '#000000', text: 'page 1\fpage 2\u000b$x\u0001$ \uFFFF\uDC00 😀' }, 1);
   const svg = toSVG([it], { name: 'a\u0001b\uFFFE' });
-  assert.doesNotMatch(svg.replace(/<!\[CDATA\[[\s\S]*?\]\]>/, ''), /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/);
+  // the whole file, the board data included
+  assert.doesNotMatch(svg, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  assert.match(svg, /😀/);
+  assert.equal(fromSVG(svg).name, 'a\u0001b\uFFFE');
   assert.match(svg, /<title>ab<\/title>/);
   assert.match(svg, />page 1page 2</);
   assert.equal(fromSVG(svg).items[0].text, it.text, 'the board data keeps the text as it was');
