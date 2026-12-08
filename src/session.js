@@ -27,7 +27,7 @@ const PIECE = 192 * 1024;
 const MAX_FRAME = 64 * 1024 * 1024;
 const QUIET_MS = 30000; // a peer not heard from for this long has gone
 const STALE_MS = 120000; // pieces of a frame that never completes are dropped after this
-const MAX_PENDING = 8; // frames coming in pieces at a time
+const MAX_PENDING = 16; // frames coming in pieces at a time; more wait for these to finish
 const RETRY_MS = 30000; // a picture that has not come is asked for again after this
 const ANSWER_MS = 2000; // a peer's hello is answered at most once in this time
 const te = new TextEncoder(), td = new TextDecoder();
@@ -218,7 +218,10 @@ export class Session {
       if (!n || i >= n || n * PIECE > MAX_FRAME || size > PIECE || (i < n - 1 && size !== PIECE)) return;
       let p = this.pieces.get(id);
       if (!p) {
-        if (this.pieces.size >= MAX_PENDING) this.pieces.delete(this.pieces.keys().next().value);
+        // A frame's pieces come in order, so only its first opens an entry: then a frame that
+        // found no room (or lost its first piece) cannot linger half-done. Those already coming
+        // in are never evicted for a new one, which is dropped instead: they finish.
+        if (i !== 0 || this.pieces.size >= MAX_PENDING) return;
         p = { n, got: 0, parts: new Array(n), t: this.now() };
         this.pieces.set(id, p);
       }

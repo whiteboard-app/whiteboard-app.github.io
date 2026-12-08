@@ -220,6 +220,17 @@ test('undo and redo leave alone what another browser changed or deleted since', 
   assert.equal(d.canUndo, false);
 });
 
+test('an entry that replaced items by others is not undone in part once a peer changed some', () => {
+  const s = stroke(0, 0, 1);
+  const s1 = makeStroke({ ...s, id: undefined, pts: s.pts.slice(0, 6) }), s2 = makeStroke({ ...s, id: undefined, pts: s.pts.slice(-6) });
+  const b = new Board([s]);
+  b.commit([s], [s1, s2]); // the partial eraser cut it in two
+  b.applyRemote([], [transformItem(s1, 1, 0, 200)]);
+  assert.equal(b.undo(), false);
+  assert.ok(!b.has(s.id), 'the whole stroke does not come back beside a piece of it');
+  assert.deepEqual(b.all().map((it) => it.id).sort(), [s1.id, s2.id].sort());
+});
+
 test('resizing keeps items within what a board file may hold', () => {
   let h = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 32, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
   let t = makeText({ x: 0, y: 0, text: 'x', size: 5000, color: '#000000', w: 10, h: 10, z: 1 });

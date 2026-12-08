@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { latex, parseRich, toXML, alphabet, tokenize } from '../src/math.js';
 
 const m = (src, display = false) => toXML(latex(src, display)).replace(/^<math[^>]*>|<\/math>$/g, '');
@@ -131,5 +132,7 @@ test('maths nested too deep is shown as an error, not a stack overflow', () => {
 
 test('text is escaped, without the characters XML cannot hold', () => {
   assert.equal(toXML(latex('\\text{a\fb\u0001<\uFFFF\uD83D}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>ab&lt;</mtext></math>');
+  assert.equal(toXML(latex('\\text{\uDC00😀\uD83D\uD83D😀}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>😀😀</mtext></math>');
+  assert.doesNotMatch(readFileSync(new URL('../src/math.js', import.meta.url), 'utf8'), /\(\?<[=!]/, 'no lookbehind: Safari before 16.4 cannot parse it');
   assert.equal(toXML(latex('\\text{😀}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>😀</mtext></math>');
 });

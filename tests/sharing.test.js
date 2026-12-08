@@ -427,12 +427,43 @@ test('pieces: none longer than a piece, only a few frames at a time, and none ke
   t.onmessage(piece(2, 100)); // not the last, and short
   await s.in;
   assert.equal(s.pieces.size, 0);
+  t.onmessage(piece(3, 192 * 1024, 1)); // its first piece was not seen
+  await s.in;
+  assert.equal(s.pieces.size, 0);
   for (let k = 0; k < 20; k++) t.onmessage(piece(k, 192 * 1024));
   await s.in;
-  assert.ok(s.pieces.size <= 8);
+  assert.equal(s.pieces.size, 16);
   now = 10 * 60 * 1000;
   s.tick();
   assert.equal(s.pieces.size, 0);
+});
+
+test('pieces of many frames at once, interleaved: those that found room all come through', async () => {
+  const big = [{ id: 'x', v: [1, 'p'], item: null, pad: 'y'.repeat(500000) }]; // 3 pieces
+  const streams = [];
+  for (let k = 0; k < 20; k++) {
+    const out = [];
+    const s = new Session({ peer: 'p' + k, name: 'p' + k, transport: { send: (f) => out.push(f), onmessage: null }, snapshot: () => big, apply() {} });
+    await s.start();
+    await s.out;
+    streams.push(out);
+  }
+  assert.equal(streams[0].length, 3);
+  let taken = 0;
+  const t = { send() {}, onmessage: null };
+  const r = new Session({ peer: 'me', name: 'me', transport: t, snapshot: () => [], apply: () => { taken++; } });
+  for (let i = 0; i < 3; i++) for (const out of streams) t.onmessage(out[i]); // one piece of each in turn
+  await r.in;
+  assert.equal(taken, 16);
+  assert.equal(r.pieces.size, 0);
+  await r.close();
+  // nine at a time all come through
+  taken = 0;
+  const r2 = new Session({ peer: 'me', name: 'me', transport: t, snapshot: () => [], apply: () => { taken++; } });
+  for (let i = 0; i < 3; i++) for (const out of streams.slice(0, 9)) t.onmessage(out[i]);
+  await r2.in;
+  assert.equal(taken, 9);
+  await r2.close();
 });
 
 test('a hello sent again and again (replayed) is answered once, then once more a little later', async () => {
