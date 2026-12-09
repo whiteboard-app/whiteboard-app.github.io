@@ -330,6 +330,9 @@ export class Editor {
     return [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
   }
 
+  /** The selected items, bottom to top: what a picture or file of the selection shows. */
+  selectedItems() { return this.#selected(); }
+
   #addPoint(g, e, first, last = false) {
     const [rx, ry] = cam.toWorld(this.camera, e.x, e.y);
     // the stroke trails the pointer a little, which takes the jitter out of it

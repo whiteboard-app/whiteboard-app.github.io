@@ -119,6 +119,14 @@
 </div>
 
 <section id="exportPanel" class="float panel exportpanel" hidden aria-label="save the board as a file">
+  <div id="exportSelection" class="exportgroup" hidden>
+    <p class="note">Only the selection:</p>
+    <button id="copyPicture" type="button" class="choice"><b>copy as picture</b><span>a .png on the clipboard, to paste elsewhere (Ctrl+Shift+C)</span></button>
+    <button id="saveSelSVG" type="button" class="choice"><b>.svg</b><span>a picture of the selection, which opens here as a board</span></button>
+    <button id="saveSelPNG" type="button" class="choice"><b>.png</b><span>a picture of the selection, twice its size on the screen</span></button>
+    <button id="saveSelPDF" type="button" class="choice"><b>.pdf</b><span>one page the size of the selection</span></button>
+    <p class="note exportsep">The whole board:</p>
+  </div>
   <button id="saveSVG" type="button" class="choice"><b>.svg</b><span>a picture with the board kept inside it: open it here again (Ctrl+S)</span></button>
   <button id="savePNG" type="button" class="choice"><b>.png</b><span>a picture, twice the size of the board on the screen</span></button>
   <button id="savePDF" type="button" class="choice"><b>.pdf</b><span>one page the size of the board, to print or send</span></button>

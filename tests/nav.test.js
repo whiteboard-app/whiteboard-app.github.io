@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardFromHash, hashFor, fileName } from '../src/nav.js';
+import { boardFromHash, hashFor, fileName, selectionName } from '../src/nav.js';
 
 test('the board id in the address', () => {
   assert.equal(boardFromHash('#board=abc123'), 'abc123');
@@ -22,4 +22,10 @@ test('file names', () => {
   assert.equal(f, 'a'.repeat(119) + '.svg');
   encodeURIComponent(f);
   assert.equal(fileName('a'.repeat(118) + '😀 notes'), 'a'.repeat(118) + '😀.svg');
+});
+
+test('a file of the selection only is named after the board', () => {
+  assert.equal(selectionName('Lecture 3'), 'Lecture 3 (selection)');
+  assert.equal(fileName(selectionName('Lecture 3'), 'png'), 'Lecture 3 (selection).png');
+  assert.equal(selectionName('  '), 'whiteboard (selection)');
 });
