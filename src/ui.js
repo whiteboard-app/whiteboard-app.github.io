@@ -7,7 +7,7 @@ import { Renderer, rasterize } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { imagePDF, rgbOf, pageSize } from './pdf.js';
-import { toScreen, toWorld } from './camera.js';
+import { toScreen, toWorld, viewRect } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName, selectionName } from './nav.js';
 import { Replica, cmp, validVersion } from './sync.js';
 import { Session } from './session.js';
@@ -23,6 +23,7 @@ import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint } from './merge.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
+import { Presenters, viewField } from './follow.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -55,6 +56,15 @@ let transport = null;
 const peerViews = new Map();
 /** their laser trails, by `${peer}/${trail}` (the trails themselves are in editor.lasers) */
 const remoteTrails = new Map();
+/** who presents (follow.js) */
+const presenters = new Presenters();
+/** since when (performance.now()) this browser presents: the others follow its view; null when not */
+let presenting = null;
+/** the presentation followed here, `${peer}@${start}`, and the one stopped following (not followed again by itself) */
+let following = null, declined = null;
+/** the camera following last set: any other is the person looking around themselves */
+let followCam = null;
+let followShown = '';
 
 // ---- theme --------------------------------------------------------------------
 
@@ -382,7 +392,12 @@ async function connect() {
       await store.putAsset({ id, blob: new Blob([bytes], { type }) });
       renderer.forgetBitmap(id);
     },
-    onPeers: () => { if (current()) { prunePeers(); updateShare(); } },
+    onPeers: () => {
+      if (!current()) return;
+      prunePeers();
+      updateShare();
+      if (presenting !== null) sendAwareness(true); // someone new: show them where to look
+    },
     onAwareness: (peer, aw) => { if (current()) onAwareness(peer, aw); },
     onTrouble: (what) => {
       if (what !== 'unreadable' || !current()) { console.warn('sharing:', what); return; }
@@ -416,7 +431,10 @@ function disconnect() {
   for (const tr of remoteTrails.values()) tr.end ??= performance.now();
   remoteTrails.clear();
   renderer.peers = peerViews;
+  presenters.clear();
+  presenting = following = declined = null;
   updateShare();
+  updateFollow();
 }
 
 /** A share link was opened: keep its keys with the board (not in the address), and open it. */
@@ -534,7 +552,9 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const point = (c) => Array.isArray(c) && c.length === 2 && c.every((v) => typeof v === 'number' && Number.isFinite(v));
 
 function onAwareness(peer, aw) {
-  if (!aw || typeof aw !== 'object') return;
+  if (!aw || typeof aw !== 'object') { presenters.drop(peer); updateFollow(); return; }
+  presenters.seen(peer, aw.v, performance.now());
+  updateFollow();
   const v = peerViews.get(peer) ?? { color: colorFor(peer) };
   v.name = session?.peers.get(peer)?.name || 'Guest';
   v.cursor = point(aw.c) ? aw.c : null;
@@ -556,7 +576,88 @@ function prunePeers() {
   const here = session?.peers ?? new Map();
   for (const id of peerViews.keys()) if (!here.has(id)) peerViews.delete(id);
   for (const [key, t] of remoteTrails) if (!here.has(key.split('/')[0])) { t.end ??= performance.now(); remoteTrails.delete(key); }
+  presenters.keepOnly(here);
+  updateFollow();
   renderer.request();
+}
+
+// ---- presenting and following ----
+
+const peerName = (peer) => session?.peers.get(peer)?.name || 'Guest';
+
+/** Who presents now, as seen here: this browser too, while it presents. */
+function presenter() {
+  return session ? presenters.current(presenting !== null ? { peer: PEER, start: presenting } : null) : null;
+}
+
+/**
+ * After anything that may change who presents or what they show: follow them (a new
+ * presentation by itself, unless this one was stopped following), and show the bar.
+ */
+function updateFollow() {
+  let p = presenter();
+  if (presenting !== null && p && p.peer !== PEER) {
+    // someone started after this browser: they present now
+    presenting = null;
+    toast(`${peerName(p.peer)} is presenting now.`);
+    sendAwareness(true);
+    p = presenter();
+  }
+  const other = p && p.peer !== PEER && 'rect' in p ? p : null;
+  const key = other ? `${other.peer}@${other.start}` : null;
+  if (key !== following && key !== declined) following = key;
+  else if (key !== following) following = null;
+  if (other && following) {
+    const c = fit(other.rect, innerWidth, innerHeight, 0, Infinity);
+    const now = editor.camera;
+    if (Math.abs(c.zoom - now.zoom) > 1e-9 || Math.abs(c.x - now.x) * now.zoom > 0.5 || Math.abs(c.y - now.y) * now.zoom > 0.5) {
+      followCam = c;
+      editor.setCamera(c);
+    }
+    followCam = editor.camera;
+  }
+  // the peer list shows who presents, and offers to follow them
+  const shown = `${p?.peer}@${p?.start}/${following}`;
+  if (shown !== followShown) { followShown = shown; updateShare(); }
+  const bar = $('followBar');
+  bar.hidden = !p;
+  if (!p) return;
+  bar.classList.toggle('following', !!following);
+  $('followDot').style.background = colorFor(p.peer);
+  $('followText').textContent = p.peer === PEER ? 'You are presenting: the others follow your view'
+    : following ? `Following ${peerName(p.peer)}` : `${peerName(p.peer)} is presenting`;
+  const btn = $('followBtn');
+  btn.textContent = p.peer === PEER || following ? 'stop' : 'follow';
+  btn.title = p.peer === PEER ? 'stop presenting' : following ? 'stop following: look around yourself' : `follow ${peerName(p.peer)}'s view`;
+}
+
+/** Start or stop presenting: the others' windows follow this one. */
+function togglePresent() {
+  if (!session) return;
+  presenting = presenting === null ? performance.now() : null;
+  sendAwareness(true);
+  updateFollow();
+  updateShare();
+}
+
+function followPresenter() {
+  declined = null;
+  following = null;
+  updateFollow();
+}
+
+function stopFollowing() {
+  declined = following;
+  following = null;
+  updateFollow();
+}
+
+/** The bar's button: stop presenting, stop following, or follow again. */
+function followButton() {
+  const p = presenter();
+  if (p?.peer === PEER) togglePresent();
+  else if (following) stopFollowing();
+  else followPresenter();
 }
 
 let lastAware = 0, awareTimer = 0, myTrail = null;
@@ -578,6 +679,7 @@ function sendAwareness(force = false) {
     aw.l = { id: trailIds.get(myTrail), p: myTrail.pts, end: true };
     myTrail = null;
   }
+  if (presenting !== null) aw.v = viewField(viewRect(editor.camera, editor.width, editor.height), presenting, performance.now());
   session.aware(aw);
 }
 
@@ -607,15 +709,29 @@ function updateShare() {
     offline: 'Cannot reach the relay; trying again. What you draw is kept, and goes out when it is back.',
     locked: 'This board needs its password.',
   }[status] ?? '';
-  const list = $('sharePeers');
+  const list = $('sharePeers'), pr = presenter();
   list.replaceChildren(...(status === 'open' ? [[PEER, { name: `${myName()} (you)` }], ...(session?.peers ?? [])] : []).map(([id, p]) => {
     const li = document.createElement('li');
     const dot = document.createElement('span');
     dot.className = 'peerdot';
     dot.style.background = colorFor(id);
     li.append(dot, document.createTextNode(p.name || 'Guest'));
+    if (id === pr?.peer) {
+      li.append(document.createTextNode(' · presenting'));
+      if (id !== PEER && !following) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'linkish';
+        b.textContent = 'follow';
+        b.title = `follow ${p.name || 'Guest'}'s view`;
+        b.addEventListener('click', followPresenter);
+        li.append(document.createTextNode(' '), b);
+      }
+    }
     return li;
   }));
+  $('presentBtn').hidden = status !== 'open';
+  $('presentBtn').textContent = presenting !== null ? 'stop presenting' : 'present: others follow my view';
   $('editLinkRow').hidden = readOnly();
   $('sharePwNote').hidden = !meta.share.password;
   $('shareStop').textContent = readOnly() ? 'leave this board' : 'stop sharing here';
@@ -1686,6 +1802,8 @@ function onKeyUp(e) {
 function resize() {
   editor.setViewport(innerWidth, innerHeight);
   renderer.resize(innerWidth, innerHeight, devicePixelRatio || 1);
+  if (following) updateFollow(); // the presenter's view, fitted to the new size
+  else if (presenting !== null) sendAwareness();
 }
 
 export function start() {
@@ -1696,7 +1814,12 @@ export function start() {
   texts = new TextMeasure($('textLayer'));
   renderer.loadAsset = (id) => store.getAsset(id);
   editor.on((kind, data) => {
-    if (kind === 'view') { renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); }
+    if (kind === 'view') {
+      renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor();
+      // looking around while following: no longer following
+      if (following && editor.camera !== followCam) stopFollowing();
+      if (presenting !== null) sendAwareness();
+    }
     else if (kind === 'live' || kind === 'selection') renderer.request();
     else if (kind === 'hidden') renderer.invalidate(data);
     else if (kind === 'history') updateHistory();
@@ -1774,6 +1897,8 @@ export function start() {
   $('copyEdit').addEventListener('click', () => copyLink(true));
   $('copyView').addEventListener('click', () => copyLink(false));
   $('shareStop').addEventListener('click', stopSharing);
+  $('presentBtn').addEventListener('click', togglePresent);
+  $('followBtn').addEventListener('click', followButton);
   $('myName').addEventListener('change', (e) => {
     const name = e.target.value.trim().slice(0, 60);
     if (name) localStorage.setItem(NAME, name); else localStorage.removeItem(NAME);

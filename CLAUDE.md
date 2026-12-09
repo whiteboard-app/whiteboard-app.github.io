@@ -87,7 +87,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   come in through `Board.applyRemote`, outside the undo history.
 - Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not.
 - Pictures are asked for by hash (`need` / `asset`) and checked against it.
-- Pointers and laser trails are "awareness": sent, never kept.
+- Pointers, laser trails and a presenter's view are "awareness": sent, never kept. A
+  presenter sends the world rect their window shows and how long ago they started
+  (`follow.js`: checked like any awareness; the last to start is followed); a follower fits
+  that rect (`camera.fit`) and stops following once their camera is not the one it set.
 
 ## GitHub
 

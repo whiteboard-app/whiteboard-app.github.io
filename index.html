@@ -143,6 +143,7 @@
     <p id="shareStatus" class="note"></p>
     <ul id="sharePeers" class="peers"></ul>
     <p id="readOnlyNote" class="note" hidden>You can look and point (with the laser), but not change this board.</p>
+    <div class="row"><button id="presentBtn" type="button" title="the others' windows follow yours: they see what you show">present: others follow my view</button></div>
     <div class="row">
       <span id="editLinkRow"><button id="copyEdit" type="button" title="anyone with this link can change the board">copy link to edit</button></span>
       <button id="copyView" type="button" title="anyone with this link can look, but not change the board">copy view-only link</button>
@@ -194,6 +195,11 @@
   <input id="pwInput" type="password" placeholder="password" autocomplete="current-password">
   <div class="row"><button id="pwCancel" type="button">cancel</button><button id="pwOpen" type="button" class="primary">open</button></div>
 </dialog>
+
+<div id="followBar" class="float followbar" role="status" aria-live="polite" hidden>
+  <span id="followDot" class="peerdot" aria-hidden="true"></span><span id="followText"></span>
+  <button id="followBtn" type="button">stop</button>
+</div>
 
 <div id="toast" class="toast" role="status" hidden></div>
 </body>

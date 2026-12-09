@@ -31,10 +31,10 @@ export const panBy = (c, dsx, dsy) => ({ x: c.x - dsx / c.zoom, y: c.y - dsy / c
 /** The world rectangle a w × h window shows. */
 export const viewRect = (c, w, h) => /** @type {import('./geometry.js').BBox} */ ([c.x, c.y, c.x + w / c.zoom, c.y + h / c.zoom]);
 
-/** A camera showing `rect` whole in a w × h window, `margin` pixels around it, at most 100 %. */
-export function fit(rect, w, h, margin = 48) {
+/** A camera showing `rect` whole in a w × h window, `margin` pixels around it, at most `most` (100 %). */
+export function fit(rect, w, h, margin = 48, most = 1) {
   const rw = Math.max(rect[2] - rect[0], 1), rh = Math.max(rect[3] - rect[1], 1);
-  const zoom = clampZoom(Math.min(1, (w - 2 * margin) / rw, (h - 2 * margin) / rh));
+  const zoom = clampZoom(Math.min(most, (w - 2 * margin) / rw, (h - 2 * margin) / rh));
   const cx = (rect[0] + rect[2]) / 2, cy = (rect[1] + rect[3]) / 2;
   return { x: cx - w / 2 / zoom, y: cy - h / 2 / zoom, zoom };
 }

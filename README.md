@@ -52,6 +52,11 @@ no installation, no account; your boards stay in your browser.
   it is back. What passes between you is end-to-end encrypted: the relay that passes it on
   ([`worker/relay.js`](worker/relay.js), a Cloudflare Worker) cannot read it and keeps
   nothing — a board is only where its people's browsers are.
+- **Present**: *present: others follow my view* (in the share panel) makes everyone else's
+  window show what yours shows, as you move and zoom, whatever the size of their window. They
+  see *Following …* at the top with a *stop* button; moving or zooming themselves stops
+  following too, and *follow* (on that bar, or by your name in the share panel) takes them
+  back. Whoever starts presenting last is followed; a view-only link can present as well.
 - **White or black**: start a *whiteboard* or a *blackboard* (☰), or switch a board with
   *white / black* at the bottom. What is drawn shows on either: on the blackboard black ink
   is white chalk and dark colours are shown lighter, and back on white they are as drawn.

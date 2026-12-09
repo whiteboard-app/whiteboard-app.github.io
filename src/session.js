@@ -7,7 +7,8 @@
 //   state  {to, name, entries, title}  the answer to a hello: all I have
 //   ops    {entries, title?}           I changed this
 // (`title`: the board's name, [name, version], merged like an item)
-//   aw     {name, aw}           where I am and what I point at (cursor, laser)
+//   aw     {name, aw}           where I am and what I point at (cursor, laser), and what I
+//                               show while presenting (follow.js)
 //   bye                         I am going
 //   need   {ids}                who has these pictures?
 //   asset  {id, type, data}     a picture (base64); checked against its id, the SHA-256

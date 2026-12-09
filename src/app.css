@@ -353,6 +353,10 @@ button.linkish { display: inline; min-height: 0; height: auto; padding: 0; borde
 .peers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .peers li { display: flex; align-items: center; gap: 6px; }
 .peerdot { width: 10px; height: 10px; border-radius: 50%; }
+/* following the presenter: who it is, and a button to stop (or follow again) */
+.followbar { top: 64px; left: 50%; transform: translateX(-50%); gap: 8px; padding: 4px 4px 4px 12px; white-space: nowrap; }
+.followbar.following { border-color: var(--accent); }
+.followbar button { border-color: var(--rule-soft); }
 .dialog {
   border: 1px solid var(--rule-soft); border-radius: 10px;
   background: var(--plate); color: var(--ink);
