@@ -98,11 +98,15 @@ test('after a pen, one finger pans and the pen takes back what a finger began', 
   assert.deepEqual(kinds(t.up({ id: 9, type: 'pen', x: 5, y: 5, time: 40 })), ['up']);
   t.up(finger(1, 50, 0, 50));
   t.up(finger(2, 0, 0, 60));
-  // now one finger pans
+  // a finger just after the pen is lifted is the hand: not heard
   assert.deepEqual(t.down(finger(3, 100, 100, 100)), []);
-  const [v] = t.move(finger(3, 130, 90, 120));
-  assert.deepEqual([v.type, v.dx, v.dy, v.f], ['view', 30, -10, 1]);
+  assert.deepEqual(t.move(finger(3, 130, 90, 120)), []);
   assert.deepEqual(t.up(finger(3, 130, 90, 130)), []);
+  // later, one finger pans
+  assert.deepEqual(t.down(finger(6, 100, 100, 700)), []);
+  const [v] = t.move(finger(6, 130, 90, 720));
+  assert.deepEqual([v.type, v.dx, v.dy, v.f], ['view', 30, -10, 1]);
+  assert.deepEqual(t.up(finger(6, 130, 90, 730)), []);
   // and two still pinch
   t.down(finger(4, 0, 0, 1000));
   t.down(finger(5, 100, 0, 1010));
@@ -285,9 +289,9 @@ test('a pen that lands while fingers move the view leaves the view as they moved
   const t = new Touches();
   t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
   t.up({ id: 9, type: 'pen', x: 0, y: 0, time: 10 });
-  t.down(finger(1, 500, 500, 100));
-  assert.deepEqual(t.move(finger(1, 505, 500, 130)), []);
-  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 150 })), ['view', 'down']);
+  t.down(finger(1, 500, 500, 1000));
+  assert.deepEqual(t.move(finger(1, 505, 500, 1030)), []);
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 1050 })), ['view', 'down']);
 });
 
 test('an eraser drag taken back gives back what could be redone', () => {
@@ -313,4 +317,37 @@ test('an eraser drag taken back gives back what could be redone', () => {
   ed.undo();
   assert.ok(ed.board.has(a.id));
   assert.equal(ed.board.redoStack.some((s) => 'redo' in s), false, 'a step undone carries no old redo stack');
+});
+
+test('a finger that drew a closed shape back to where it began is not taken back by a late second finger', () => {
+  const t = new Touches();
+  t.down(finger(1, 100, 100, 0));
+  // a square, back to the start, over 800 ms
+  for (const [x, y, time] of [[200, 100, 200], [200, 200, 400], [100, 200, 600], [100, 100, 800]]) t.move(finger(1, x, y, time));
+  assert.deepEqual(kinds(t.down(finger(2, 300, 300, 2000))), ['up']);
+});
+
+test('with a pen, fingers landing just after it is lifted are the hand: not heard, no undo', () => {
+  const t = new Touches();
+  t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
+  t.up({ id: 9, type: 'pen', x: 10, y: 10, time: 100 });
+  // a palm's two points, a moment later, briefly
+  const out = [...t.down(finger(1, 50, 50, 200)), ...t.down(finger(2, 60, 55, 260)),
+    ...t.move(finger(1, 52, 51, 300)), ...t.up(finger(1, 52, 51, 380)), ...t.up(finger(2, 60, 55, 400))];
+  assert.deepEqual(out, []);
+  // later, a real two-finger tap still undoes
+  const tap = [...t.down(finger(3, 50, 50, 2000)), ...t.down(finger(4, 150, 50, 2030)),
+    ...t.up(finger(3, 50, 50, 2150)), ...t.up(finger(4, 150, 50, 2160))];
+  assert.deepEqual(kinds(tap), ['undo']);
+});
+
+test('those told of an undo already see that it can be redone', () => {
+  const b = new Board();
+  const seen = [];
+  b.onChange(() => seen.push([b.canUndo, b.canRedo]));
+  b.commit([], [makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 10, 10, 0.5], z: 1 })]);
+  b.undo();
+  assert.deepEqual(seen.at(-1), [false, true]);
+  b.redo();
+  assert.deepEqual(seen.at(-1), [true, false]);
 });

@@ -1688,9 +1688,12 @@ function toggleColor(show = $('colorPanel').hidden) {
   panel.hidden = !show;
   btn.setAttribute('aria-expanded', String(show));
   if (!show) return;
-  // under the rainbow button, inside the window
+  // under the rainbow button, or above it when the toolbar is at the bottom (a narrow
+  // window), inside the window
   const r = btn.getBoundingClientRect();
-  panel.style.top = `${r.bottom + 10}px`;
+  const h = panel.offsetHeight;
+  const top = r.bottom + 10 + h <= innerHeight - 8 ? r.bottom + 10 : r.top - 10 - h;
+  panel.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, top))}px`;
   panel.style.left = `${Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, r.left + r.width / 2 - panel.offsetWidth / 2))}px`;
   const old = hsv;
   hsv = hexToHsv(editor.styles[styleTool()].color);
@@ -2079,14 +2082,20 @@ function wireCanvas(canvas) {
   };
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
-    toggleBoards(false);
-    toggleShare(false);
-    toggleExport(false);
-    toggleColor(false);
-    toggleGitHub(false);
-    document.activeElement?.blur?.();
     canvas.setPointerCapture(e.pointerId);
-    run(touches.down(point(e)), e);
+    const actions = touches.down(point(e));
+    // a pointer that is heard (not a resting hand, nor one while another draws) closes the
+    // panels and finishes the text box being edited, before the editor has it
+    const heard = e.pointerType === 'touch' ? !touches.fingers.get(e.pointerId)?.ignored : actions.some((a) => a.type === 'down');
+    if (heard) {
+      toggleBoards(false);
+      toggleShare(false);
+      toggleExport(false);
+      toggleColor(false);
+      toggleGitHub(false);
+      document.activeElement?.blur?.();
+    }
+    run(actions, e);
   });
   canvas.addEventListener('pointermove', (e) => {
     run(touches.move(point(e)), e);
