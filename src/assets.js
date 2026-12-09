@@ -4,8 +4,9 @@
 // deletes them when a picture or a board is deleted. So now and then (ui.js) the store is
 // swept, mark and sweep with a grace period: a picture no item refers to is first marked
 // unused (the time it was found so), and deleted only by a later sweep, a day or more
-// after, if it is still unused then. One used again loses its mark, and keeping a picture
-// again (store.js's putAsset) takes its mark away too.
+// after, if it is still unused then. One used again loses its mark: at once when an item
+// that uses it is saved (store.js's saveChange), else at the next sweep; and keeping a
+// picture again (store.js's putAsset) takes its mark away too.
 //
 // The day is for other tabs: what they hold (undo, the copied items) is not seen here. A
 // picture deleted on a board and kept only in another tab's undo for longer comes back

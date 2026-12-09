@@ -8,7 +8,8 @@
 // board.
 //
 // Pictures no board uses are removed by `sweepAssets` (assets.js says how): a record of
-// `assets` may carry `unused`, the time a sweep found it so.
+// `assets` may carry `unused`, the time a sweep found it so. Saving an item that uses a
+// picture takes that mark off at once.
 //
 // Browser only. The records are plain: see board.js's `plain`.
 
@@ -118,15 +119,26 @@ export async function putBoard(meta, withShare = false) {
 
 /**
  * Save a change: the board's record, the items to remove (ids), and the records to put
- * (items with their versions, and the deletions a shared board remembers).
+ * (items with their versions, and the deletions a shared board remembers). A picture an item
+ * put here uses loses its mark (sweepAssets), in the same transaction: one used again (an
+ * undo, a paste, another tab's change) gets its full day again once it is unused again.
  * @param {BoardMeta} meta
  */
 export async function saveChange(meta, removedIds, records) {
-  const tx = (await db()).transaction(['boards', 'items'], 'readwrite');
+  const tx = (await db()).transaction(['boards', 'items', 'assets'], 'readwrite');
   const items = tx.objectStore('items');
   for (const id of removedIds) items.delete([meta.id, id]);
   for (const r of records) items.put({ ...r, b: meta.id });
   putMeta(tx.objectStore('boards'), meta, false);
+  const assets = tx.objectStore('assets');
+  for (const id of usedAssets(records)) {
+    const req = assets.get(id);
+    req.onsuccess = () => {
+      if (req.result?.unused === undefined) return;
+      const { unused, ...rest } = req.result;
+      assets.put(rest);
+    };
+  }
   return done(tx);
 }
 

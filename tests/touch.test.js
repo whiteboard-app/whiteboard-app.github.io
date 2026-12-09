@@ -228,3 +228,89 @@ test('fingers move the view within the zoom limits, keeping the point between th
   ed.moveView(0, 0, 500, 400, 1e-9);
   assert.equal(ed.camera.zoom, cam.MIN_ZOOM);
 });
+
+test('a tap does not move the view: what its jitter did is held back and dropped', () => {
+  const t = new Touches();
+  const out = [];
+  out.push(...t.down(finger(1, 500, 500, 0)));
+  out.push(...t.down(finger(2, 540, 520, 40)));
+  out.push(...t.move(finger(1, 503, 502, 80)));
+  out.push(...t.move(finger(2, 538, 521, 120)));
+  out.push(...t.up(finger(1, 503, 502, 150)));
+  out.push(...t.up(finger(2, 538, 521, 200)));
+  assert.deepEqual(kinds(out), ['down', 'abort', 'undo']);
+  // the same after a pen, where fingers pan
+  const p = new Touches();
+  p.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
+  p.up({ id: 9, type: 'pen', x: 0, y: 0, time: 10 });
+  const out2 = [];
+  out2.push(...p.down(finger(1, 500, 500, 1000)));
+  out2.push(...p.move(finger(1, 503, 501, 1030)));
+  out2.push(...p.down(finger(2, 540, 520, 1040)));
+  out2.push(...p.move(finger(2, 537, 522, 1080)));
+  out2.push(...p.up(finger(1, 503, 501, 1150)));
+  out2.push(...p.up(finger(2, 537, 522, 1200)));
+  assert.deepEqual(kinds(out2), ['undo']);
+});
+
+test('once it is no tap, what was held back of the view is sent as one, and the same in all', () => {
+  const ed = setup(), direct = setup();
+  const steps = [finger(1, 503, 502, 60), finger(2, 545, 518, 90), finger(1, 506, 500, 110), finger(2, 600, 540, 150), finger(1, 480, 470, 170)];
+  const t = new Touches(), u = new Touches();
+  for (const x of [t, u]) { x.down(finger(1, 500, 500, 0)); x.down(finger(2, 540, 520, 40)); }
+  const got = [];
+  for (const s of steps) got.push(...t.move(s));
+  // the first three are held back (a tap is still possible), the fourth moves too far
+  assert.deepEqual(got.map((v) => v.type), ['view', 'view']);
+  for (const v of got) ed.moveView(v.dx, v.dy, v.x, v.y, v.f);
+  // as if every move had been sent at once
+  u.tap.ok = false;
+  for (const s of steps) for (const v of u.move(s)) direct.moveView(v.dx, v.dy, v.x, v.y, v.f);
+  for (const k of ['x', 'y', 'zoom']) assert.ok(Math.abs(ed.camera[k] - direct.camera[k]) < 1e-9, k);
+});
+
+test('a slow two-finger touch that hardly moves sends its view when it can be no tap, not an undo', () => {
+  const t = new Touches();
+  t.down(finger(1, 500, 500, 0));
+  t.down(finger(2, 540, 520, 40));
+  assert.deepEqual(t.move(finger(2, 545, 520, 100)), []);
+  const [v, ...rest] = t.up(finger(1, 500, 500, TAP_MS + 100));
+  assert.equal(v?.type, 'view');
+  assert.ok(v.f > 1);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(t.up(finger(2, 545, 520, TAP_MS + 120)), []);
+});
+
+test('a pen that lands while fingers move the view leaves the view as they moved it', () => {
+  const t = new Touches();
+  t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
+  t.up({ id: 9, type: 'pen', x: 0, y: 0, time: 10 });
+  t.down(finger(1, 500, 500, 100));
+  assert.deepEqual(t.move(finger(1, 505, 500, 130)), []);
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 150 })), ['view', 'down']);
+});
+
+test('an eraser drag taken back gives back what could be redone', () => {
+  const a = pen(100, 100), b = pen(100, 200);
+  const ed = setup([a]);
+  ed.board.commit([], [b]);
+  ed.board.undo();
+  assert.ok(ed.board.canRedo);
+  ed.setTool('eraser');
+  ed.pointerDown(at(105, 100));
+  assert.equal(ed.board.has(a.id), false);
+  assert.equal(ed.board.canRedo, false);
+  ed.abort();
+  assert.ok(ed.board.has(a.id));
+  assert.ok(ed.board.canRedo, 'the three-finger tap can still redo');
+  ed.redo();
+  assert.ok(ed.board.has(b.id));
+  // and an eraser drag that is kept drops it, as any change does
+  ed.undo();
+  ed.pointerDown(at(105, 100));
+  ed.pointerUp(at(105, 100, 30));
+  assert.equal(ed.board.canRedo, false);
+  ed.undo();
+  assert.ok(ed.board.has(a.id));
+  assert.equal(ed.board.redoStack.some((s) => 'redo' in s), false, 'a step undone carries no old redo stack');
+});
