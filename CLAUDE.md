@@ -73,6 +73,12 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   changes only the controls. Items keep the colours they were drawn in: `inkOn` shows a
   colour that would not read on the surface with its lightness turned over (black ink as
   white chalk, and back), on the board, in the toolbar's swatches and in files alike.
+- The boards panel shows a picture of each board (`Renderer.thumbnail`, fitted by
+  `thumbFit` in boardlist.js) and finds boards by name and text (`findText`, `boardMatches`).
+  The open board's picture is made a few seconds after its last change, when it is left, and
+  when the panel opens; it is kept in IndexedDB's `thumbs` (with the text it is found by) and
+  deleted with the board. Its text boxes come from `data:` URLs, not the tiles' `blob:` ones,
+  so that the canvas can still be read (see below).
 - .png and .pdf are the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL:
   from a `blob:` URL, Chrome leaves a canvas holding text boxes (<foreignObject>) unreadable.
   `pdf.js` writes a one-page PDF of those pixels by hand (FlateDecode).

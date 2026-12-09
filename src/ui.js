@@ -24,6 +24,7 @@ import { merge3, fingerprint } from './merge.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
+import { findText, boardMatches } from './boardlist.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -37,7 +38,9 @@ const UNTITLED = 'Untitled board';
 /** @type {import('./store.js').BoardMeta | null} */ let meta = null;
 /** unsaved changes: id → the item now, or null when it is gone */
 const dirty = new Map();
-let saveTimer = 0, viewTimer = 0, toastTimer = 0;
+let saveTimer = 0, viewTimer = 0, toastTimer = 0, thumbTimer = 0;
+/** the open board changed since its picture (boards panel) was made; tries left at one still loading */
+let thumbStale = false, thumbTries = 0;
 let unhook = null;
 let opening = Promise.resolve();
 
@@ -139,6 +142,42 @@ async function flush() {
   if (meta === m && meta.github) updateGitHub();
 }
 
+// ---- board pictures (boards panel) ------------------------------------------------
+
+/** The open board changed: make its picture once it has been left alone for a while. */
+function scheduleThumb(ms = 4000) {
+  thumbStale = true;
+  clearTimeout(thumbTimer);
+  thumbTimer = setTimeout(makeThumb, ms);
+}
+
+/** Make the open board's picture now, if it changed since the last one. */
+async function makeThumb() {
+  clearTimeout(thumbTimer);
+  if (!meta || !thumbStale) return;
+  thumbStale = false;
+  const m = meta;
+  try {
+    let { canvas, complete } = renderer.thumbnail();
+    const find = findText(editor.board.items.values());
+    const encode = () => new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.85));
+    let blob;
+    // a browser that will not let a canvas with text boxes (<foreignObject>) be read: without them
+    try { blob = await encode(); } catch (err) {
+      if (err?.name !== 'SecurityError') throw err;
+      ({ canvas } = renderer.thumbnail({ text: false }));
+      blob = await encode();
+    }
+    if (!blob) return;
+    await store.putThumb({ id: m.id, blob, find, at: Date.now() });
+    // pictures or text boxes were still being loaded: once more, a little later
+    if (!complete && meta === m && !thumbStale && thumbTries-- > 0) scheduleThumb();
+    if (!$('boardsPanel').hidden) showThumb(m.id, blob, find);
+  } catch (err) {
+    console.warn('board picture not made:', err);
+  }
+}
+
 // ---- boards -------------------------------------------------------------------
 
 const centred = () => ({ x: -innerWidth / 2, y: -innerHeight / 2, zoom: 1 });
@@ -175,6 +214,7 @@ function setSurface(s) {
   if (!meta || !SURFACES.includes(s) || s === surfaceOf()) return;
   meta.surface = s;
   applySurface();
+  scheduleThumb(1000);
   store.putBoard({ ...meta }).catch(saveFailed);
   if (meta.github) updateGitHub();
 }
@@ -185,6 +225,7 @@ async function openBoard(id) {
   finishEdit();
   editor.pointerCancel();
   await flush();
+  await makeThumb(); // the board left
   let m = await store.getBoard(id);
   if (!m) { m = newMeta(id); await store.putBoard(m); }
   const items = [];
@@ -199,7 +240,11 @@ async function openBoard(id) {
   unhook = null;
   disconnect();
   await flush();
+  await makeThumb();
   dirty.clear();
+  clearTimeout(thumbTimer);
+  thumbStale = false;
+  thumbTries = 2;
   meta = m;
   replica = new Replica(PEER, { versions, tombs });
   if (validVersion(m.nameV)) replica.see(m.nameV);
@@ -213,6 +258,7 @@ async function openBoard(id) {
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
     scheduleSave();
+    scheduleThumb();
   });
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
   applySurface();
@@ -222,6 +268,8 @@ async function openBoard(id) {
   localStorage.setItem(LAST, id);
   showMeta();
   if (!$('boardsPanel').hidden) await fillBoardList();
+  // a board from before pictures were kept (or from a file): one once its pictures are loaded
+  if (!(await store.hasThumb(id).catch(() => true)) && meta === m) scheduleThumb(1500);
   updateGitHub();
   ghCheck();
   await connect();
@@ -255,18 +303,49 @@ function navigate() {
   });
 }
 
+/** blob: URLs of the pictures in the boards panel, let go when it is filled again */
+let thumbURLs = [];
+/** each row of the boards panel: what it is found by */
+const rowFind = new WeakMap();
+
+/** A board's picture in the list: its image, or a blank of its surface while it has none. */
+function thumbEl(b, blob) {
+  const box = document.createElement('span');
+  box.className = `thumb ${b.surface === 'blackboard' ? 'blackboard' : 'paper'}`;
+  if (blob) {
+    const img = document.createElement('img');
+    const url = URL.createObjectURL(blob);
+    thumbURLs.push(url);
+    img.src = url;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    box.append(img);
+  }
+  return box;
+}
+
 async function fillBoardList() {
   const list = $('boardList');
-  const boards = await store.listBoards();
+  const [boards, thumbs] = await Promise.all([store.listBoards(), store.listThumbs().catch(() => new Map())]);
+  for (const u of thumbURLs) URL.revokeObjectURL(u);
+  thumbURLs = [];
   list.replaceChildren(...boards.map((b) => {
+    const t = thumbs.get(b.id);
     const li = document.createElement('li');
+    li.dataset.id = b.id;
     if (b.id === meta?.id) li.className = 'current';
+    rowFind.set(li, { name: b.name, find: typeof t?.find === 'string' ? t.find : '' });
     const open = document.createElement('a');
     open.href = hashFor(b.id);
-    open.textContent = b.name;
+    open.title = `open “${b.name}”`;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = b.name;
     const when = document.createElement('span');
     when.className = 'when';
     when.textContent = new Date(b.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    open.append(thumbEl(b, t?.blob instanceof Blob ? t.blob : null), name, when);
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'icon danger';
@@ -274,14 +353,48 @@ async function fillBoardList() {
     del.setAttribute('aria-label', del.title);
     del.textContent = '✕';
     del.addEventListener('click', () => removeBoard(b));
-    li.append(open, when, del);
+    li.append(open, del);
     return li;
   }));
+  filterBoardList();
+}
+
+/** Show only the boards the search box finds. */
+function filterBoardList() {
+  const q = $('boardSearch').value;
+  let shown = 0;
+  for (const li of $('boardList').children) {
+    const f = rowFind.get(li);
+    li.hidden = !!f && !boardMatches(q, f.name, f.find);
+    if (!li.hidden) shown++;
+  }
+  $('boardNone').hidden = shown > 0 || !$('boardList').children.length;
+}
+
+/** The open board's new picture, into its row of the boards panel. */
+function showThumb(id, blob, find) {
+  for (const li of $('boardList').children) {
+    if (li.dataset.id !== id) continue;
+    const f = rowFind.get(li);
+    if (f) f.find = find;
+    const old = li.querySelector('.thumb');
+    old?.replaceWith(thumbEl({ surface: surfaceOf() }, blob));
+    const url = old?.querySelector('img')?.src;
+    if (url) { URL.revokeObjectURL(url); thumbURLs = thumbURLs.filter((u) => u !== url); }
+  }
+  filterBoardList();
+}
+
+/** Enter in the search box: open the first board it finds. */
+function openFirstFound(e) {
+  if (e.key !== 'Enter') return;
+  const li = [...$('boardList').children].find((el) => !el.hidden);
+  if (li?.dataset.id) { e.preventDefault(); location.hash = hashFor(li.dataset.id); toggleBoards(false); }
 }
 
 async function removeBoard(b) {
   if (!confirm(`Delete the board “${b.name}”? This cannot be undone.`)) return;
-  if (b.id === meta?.id) { dirty.clear(); clearTimeout(saveTimer); }
+  if (b.id === meta?.id) { dirty.clear(); clearTimeout(saveTimer); clearTimeout(thumbTimer); thumbStale = false; }
   await store.deleteBoard(b.id);
   if (b.id === meta?.id) {
     meta = null;
@@ -296,7 +409,8 @@ async function removeBoard(b) {
 function toggleBoards(show = $('boardsPanel').hidden) {
   $('boardsPanel').hidden = !show;
   $('boardsBtn').setAttribute('aria-expanded', String(show));
-  if (show) fillBoardList();
+  // the open board's picture as it is now, then the list
+  if (show) makeThumb().finally(fillBoardList);
 }
 
 function rename() {
@@ -1860,6 +1974,8 @@ export function start() {
   $('boardsBtn').addEventListener('click', () => toggleBoards());
   $('newBoard').addEventListener('click', () => newBoard('paper'));
   $('newBlackboard').addEventListener('click', () => newBoard('blackboard'));
+  $('boardSearch').addEventListener('input', filterBoardList);
+  $('boardSearch').addEventListener('keydown', openFirstFound);
   $('surface').addEventListener('change', (e) => setSurface(e.target.value));
   $('importBtn').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', (e) => {
@@ -1933,8 +2049,8 @@ export function start() {
   $('version').href = version.href;
 
   addEventListener('hashchange', navigate);
-  addEventListener('pagehide', () => { finishEdit(); flush(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  addEventListener('pagehide', () => { finishEdit(); flush(); makeThumb(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); makeThumb(); } });
   // back from signing in to GitHub: the address is cleaned (and the board's put back) first
   const back = takeSignInReturn();
   navigate();

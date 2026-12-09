@@ -34,7 +34,9 @@
     <button id="importBtn" type="button" title="open a board saved as .svg">open file…</button>
     <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
   </div>
+  <input id="boardSearch" type="search" class="boardsearch" placeholder="find a board…" spellcheck="false" aria-label="find a board by its name or its text" title="find a board by its name or by what its text boxes say (Enter opens the first)">
   <ul id="boardList" class="boardlist"></ul>
+  <p id="boardNone" class="note" hidden>No board has that in its name or text.</p>
   <p class="note">Boards are kept in this browser. <em>save</em> makes a file (.svg, .png or .pdf) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
   <p class="note"><a href="https://github.com/whiteboard-app/whiteboard-app.github.io" target="_blank" rel="noopener noreferrer">whiteboard's source on GitHub</a> · <a id="version" target="_blank" rel="noopener noreferrer"></a></p>
 </section>

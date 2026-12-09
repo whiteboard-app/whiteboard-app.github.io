@@ -23,6 +23,7 @@ import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT } from './svgfile.js'
 import { lookOf, inkOn, highlightOn } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
+import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
 
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
@@ -49,6 +50,7 @@ function hexAlpha(hex, a) {
 const DETAIL_SCALE = 0.35;
 const simpleCache = new WeakMap();
 const textCache = new WeakMap();
+const thumbTextCache = new WeakMap();
 /** The item as a plain polyline for drawing at `scale` (a power of two). */
 function simpleOf(item, scale) {
   let m = simpleCache.get(item);
@@ -64,14 +66,15 @@ function simpleOf(item, scale) {
 /**
  * Draw one stroke (an item, or the one being drawn) with the context's current transform, as
  * it is shown on `surface` (surface.js). `clear`: drawn on a tile, transparent where nothing
- * is drawn yet, so a highlighter's colour comes already mixed with the surface.
+ * is drawn yet, so a highlighter's colour comes already mixed with the surface. `minWidth`:
+ * no line is thinner (in world units), for small pictures of the board.
  */
-export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper', clear = false) {
+export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper', clear = false, minWidth = 0) {
   const hl = s.tool === 'highlighter';
   ctx.globalCompositeOperation = hl ? lookOf(surface).blend : 'source-over';
   ctx.strokeStyle = hl ? hexAlpha(clear ? highlightOn(s.color, surface) : s.color, HIGHLIGHT_OPACITY) : inkOn(s.color, surface);
   for (const { w, p } of runs) {
-    ctx.lineWidth = w;
+    ctx.lineWidth = Math.max(w, minWidth);
     ctx.stroke(p);
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -209,6 +212,76 @@ export class Renderer {
       .catch((err) => console.warn('text box not drawn:', err))
       .finally(() => URL.revokeObjectURL(url));
     return null;
+  }
+
+  /**
+   * A text box as an image for board pictures, or null while the browser draws it. Not the
+   * screen's (textImage): one from a blob: URL holding a <foreignObject> leaves a canvas
+   * unreadable in Chrome, so this one is loaded from a data: URL, as `rasterize` does.
+   */
+  #thumbText(it) {
+    let m = thumbTextCache.get(it);
+    if (!m) thumbTextCache.set(it, (m = new Map()));
+    const hit = m.get(this.surface);
+    if (hit) return hit.img;
+    const entry = { img: null };
+    m.set(this.surface, entry);
+    const [w, h] = textRoom(it);
+    const s = Math.min(2, 1024 / Math.max(w, h, 1));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
+      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
+    const img = new Image();
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    img.decode().then(() => { entry.img = img; }).catch((err) => console.warn('text box not drawn:', err));
+    return null;
+  }
+
+  /**
+   * A small picture of the board (boardlist.js's THUMB_W × THUMB_H, at `dpr` pixels each) for
+   * the boards panel: its items fitted in, on its surface's fill, no paper pattern. Pictures
+   * not loaded yet are grey boxes; text boxes are left out until their images are drawn, and
+   * altogether without `text` (for a browser that will not let a canvas holding them be
+   * read). `complete`: nothing was left out for being still loading (it is being loaded now,
+   * for the next picture).
+   * @returns {{canvas: HTMLCanvasElement, complete: boolean}}
+   */
+  thumbnail({ dpr = 2, text = true } = {}) {
+    const canvas = document.createElement('canvas');
+    canvas.width = THUMB_W * dpr;
+    canvas.height = THUMB_H * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = lookOf(this.surface).fill;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const { board } = this.editor;
+    const box = board.bounds();
+    const fit = thumbFit(box);
+    if (!fit) return { canvas, complete: true };
+    const s = fit.scale * dpr;
+    ctx.setTransform(s, 0, 0, s, fit.tx * dpr, fit.ty * dpr);
+    prepare(ctx);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // a power of two for the stroke cache (simpleOf), never more than drawn
+    const level = 2 ** Math.floor(Math.log2(s));
+    let complete = true;
+    for (const it of board.drawQuery(box)) {
+      // strokes at least a device pixel wide, or a board seen from afar is hardly there
+      if (it.kind === 'stroke') { drawStroke(ctx, it, level >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, level), this.surface, false, 1.2 / s); continue; }
+      if (it.kind !== 'text') {
+        this.drawItem(ctx, it, level);
+        if (it.kind === 'image' && this.bitmaps.get(it.asset)?.state === 'loading') complete = false;
+        continue;
+      }
+      if (!text) continue;
+      const img = this.#thumbText(it);
+      if (!img) { complete = false; continue; }
+      ctx.save();
+      ctx.translate(it.x, it.y);
+      if (it.rot) ctx.rotate((it.rot * Math.PI) / 180);
+      ctx.drawImage(img, 0, 0, ...textRoom(it));
+      ctx.restore();
+    }
+    return { canvas, complete };
   }
 
   /** Draw an item of the board at `scale` device pixels per world unit; `clear`: on a tile (drawStroke). */
