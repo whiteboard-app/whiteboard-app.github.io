@@ -250,6 +250,17 @@ export class Board {
     if (this.undoStack.length > HISTORY) this.undoStack.shift();
   }
 
+  /**
+   * Take back the last step if it is `group`'s, and leave no trace of it in the history: a
+   * gesture undone as if it never was (redo cannot bring it back). True if there was one.
+   */
+  takeBack(group) {
+    const top = this.undoStack[this.undoStack.length - 1];
+    if (this.readOnly || group === undefined || top?.group !== group) return false;
+    this.undoStack.pop();
+    return this.#step([top], [], true);
+  }
+
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
 

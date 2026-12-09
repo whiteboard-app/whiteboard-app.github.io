@@ -25,6 +25,7 @@ import { SURFACES, lookOf, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { findText, boardMatches } from './boardlist.js';
+import { Touches } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -1972,7 +1973,10 @@ function pointerInput(e, base = e) {
 }
 
 function wireCanvas(canvas) {
-  let active = null;
+  // fingers, the pen and the mouse: touch.js says who draws and when fingers move the view
+  const touches = new Touches();
+  /** the text box a finger's press opened */
+  let touchEdit = null;
   // the pen held still at the end of a stroke makes it a shape: the editor says when
   let holdTimer = 0, holdAt = null;
   const scheduleHold = () => {
@@ -1983,8 +1987,50 @@ function wireCanvas(canvas) {
     if (due === null) return;
     holdTimer = setTimeout(() => { holdAt = null; editor.hold(performance.now()); scheduleHold(); }, Math.max(0, due - performance.now()));
   };
+  const ended = () => {
+    clearTimeout(holdTimer);
+    holdAt = null;
+    if (following) updateFollow(); // the presenter's view, held back during the gesture
+    sendAwareness(true);
+    updateCursor();
+  };
+  const point = (e) => ({ id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp });
+  const run = (actions, e) => {
+    for (const a of actions) {
+      if (a.type === 'down') {
+        const was = editing;
+        editor.pointerDown(pointerInput(e));
+        touchEdit = e.pointerType === 'touch' && editing !== was ? editing : null;
+        if (!editor.gesture) {
+          touches.release(e.pointerId);
+          if (e.pointerType !== 'touch') canvas.releasePointerCapture(e.pointerId);
+        }
+        scheduleHold();
+        updateCursor();
+      } else if (a.type === 'move') {
+        const events = touches.owner === a.id && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+        for (const ce of events.length ? events : [e]) editor.pointerMove(pointerInput(ce, e));
+        if (touches.owner === a.id) scheduleHold();
+      } else if (a.type === 'up') {
+        const at = a.at ? { x: a.at.x, y: a.at.y, time: a.at.time, pointerType: 'touch', button: 0, buttons: 0 } : pointerInput(e);
+        editor.pointerUp(at);
+        ended();
+      } else if (a.type === 'cancel') {
+        editor.pointerCancel();
+        ended();
+      } else if (a.type === 'abort') {
+        // the finger began a pinch, not a gesture: as if it never touched the board
+        editor.abort();
+        if (touchEdit && touchEdit === editing) finishEdit(); // empty: nothing is kept
+        touchEdit = null;
+        ended();
+      } else if (a.type === 'view') {
+        editor.moveView(a.dx, a.dy, a.x, a.y, a.f);
+      } else if (a.type === 'undo') editor.undo();
+      else if (a.type === 'redo') editor.redo();
+    }
+  };
   canvas.addEventListener('pointerdown', (e) => {
-    if (active !== null) return;
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
     toggleBoards(false);
     toggleShare(false);
@@ -1992,20 +2038,13 @@ function wireCanvas(canvas) {
     toggleColor(false);
     toggleGitHub(false);
     document.activeElement?.blur?.();
-    active = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    editor.pointerDown(pointerInput(e));
-    if (!editor.gesture) { active = null; canvas.releasePointerCapture(e.pointerId); }
-    scheduleHold();
-    updateCursor();
+    run(touches.down(point(e)), e);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (active !== null && e.pointerId !== active) return;
-    const events = active !== null && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const ce of events.length ? events : [e]) editor.pointerMove(pointerInput(ce, e));
-    if (active !== null) scheduleHold();
+    run(touches.move(point(e)), e);
     sendAwareness();
-    if (active === null && (editor.tool === 'lasso' || editor.tool === 'text')) {
+    if (touches.owner === null && e.pointerType !== 'touch' && (editor.tool === 'lasso' || editor.tool === 'text')) {
       // over what a drag would move: the selection, a text box or picture (in the text tool a
       // picture only: a text box there is clicked to be edited)
       const box = editor.tool === 'lasso' ? editor.selectionBox() : null;
@@ -2018,20 +2057,12 @@ function wireCanvas(canvas) {
     }
   });
   const end = (e) => {
-    if (e.pointerId !== active) return;
-    active = null;
-    clearTimeout(holdTimer);
-    holdAt = null;
-    if (e.type === 'pointercancel') editor.pointerCancel();
-    else editor.pointerUp(pointerInput(e));
-    if (following) updateFollow(); // the presenter's view, held back during the gesture
-    sendAwareness(true);
-    updateCursor();
+    run(touches.up(point(e), e.type === 'pointercancel'), e);
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
-  canvas.addEventListener('pointerleave', () => {
-    if (active === null) { editor.pointer = null; renderer.request(); sendAwareness(true); }
+  canvas.addEventListener('pointerleave', (e) => {
+    if (touches.owner === null && e.pointerType !== 'touch') { editor.pointer = null; renderer.request(); sendAwareness(true); }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('dblclick', (e) => {
@@ -2053,9 +2084,11 @@ function wireCanvas(canvas) {
   }, { passive: false });
   // Safari's pinch on a trackpad
   let gestureScale = 1;
+  // (iOS sends these for a pinch of fingers on the screen too: touch.js zooms then)
   canvas.addEventListener('gesturestart', (e) => { e.preventDefault(); gestureScale = 1; });
   canvas.addEventListener('gesturechange', (e) => {
     e.preventDefault();
+    if (touches.touching) return;
     const f = e.scale / gestureScale;
     gestureScale = e.scale;
     editor.zoomAround(e.clientX, e.clientY, f);

@@ -67,6 +67,13 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `Editor.hold`) has `shapes.js` recognise the stroke as a line, arrow, rectangle, ellipse or
   triangle and give the points that draw it clean (corners as repeated points, so they stay
   sharp); Shift draws a straight line (`straightEnd`). Files, sync and merge know nothing of it.
+- Pointers go through `touch.js` (pure): one finger is the editor's like the mouse, two pan and
+  zoom (`Editor.moveView`), a quick tap of two or three is undo or redo. A second finger within
+  `TAKE_BACK_MS`, or before the first moved `TAKE_BACK_PX`, takes the first's gesture back
+  (`Editor.abort`: nothing kept; what an eraser drag took is put back by `Board.takeBack`, which
+  leaves no history). Once a pen is seen (in memory only, so a page never stays deaf to fingers),
+  one finger pans and fingers are ignored while the pen is down. Safari's `gesture*` events are
+  ignored while fingers are down (iOS sends them for a finger pinch too).
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
@@ -145,4 +152,6 @@ merge a pull request. Merging deploys the site.
    (signed changes).
 4. **Shapes (done):** hold to straighten a stroke into a line, arrow, rectangle, ellipse or
    triangle; Shift for straight lines.
-Later: a vector PDF, touch and Apple Pencil, removing pictures no board uses.
+5. **Touch (done):** two fingers pan and pinch, a two- or three-finger tap undoes or redoes,
+   and a pen turns fingers into panning (palm rejection).
+Later: a vector PDF, removing pictures no board uses.
