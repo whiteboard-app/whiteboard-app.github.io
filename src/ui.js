@@ -26,6 +26,7 @@ import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
+import { usedAssets, sweepDue, formatBytes } from './assets.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -50,6 +51,7 @@ let opening = Promise.resolve();
 const PEER = newId();
 const NAME = 'whiteboard:name';
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
+const SWEPT = 'whiteboard:swept'; // when the pictures no board uses were last swept (assets.js)
 /** @type {Replica} */ let replica = new Replica(PEER);
 /** @type {Session | null} */ let session = null;
 /** Counts disconnect() calls: a connect() that waited on its keys is stale when it changed. */
@@ -421,6 +423,7 @@ async function removeBoard(b) {
   if (!confirm(`Delete the board “${b.name}”? This cannot be undone.`)) return;
   if (b.id === meta?.id) { dirty.clear(); clearTimeout(saveTimer); clearTimeout(thumbTimer); thumbStale = false; }
   await store.deleteBoard(b.id);
+  scheduleSweep(5000); // its pictures, if no other board uses them
   if (b.id === meta?.id) {
     meta = null;
     if (localStorage.getItem(LAST) === b.id) localStorage.removeItem(LAST);
@@ -435,7 +438,47 @@ function toggleBoards(show = $('boardsPanel').hidden) {
   $('boardsPanel').hidden = !show;
   $('boardsBtn').setAttribute('aria-expanded', String(show));
   // the open board's picture as it is now, then the list
-  if (show) makeThumb().finally(fillBoardList);
+  if (show) { makeThumb().finally(fillBoardList); showStorage(); }
+}
+
+/** How much this site keeps in this browser (boards, pictures, the app itself), if it can say. */
+async function showStorage() {
+  const used = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
+  $('storageUsed').textContent = Number.isFinite(used) ? ` (${formatBytes(used)} here)` : '';
+}
+
+// ---- pictures no board uses ----------------------------------------------------
+
+let sweepTimer = 0;
+
+/** Sweep the pictures (assets.js) `ms` from now, when the page is idle. */
+function scheduleSweep(ms) {
+  clearTimeout(sweepTimer);
+  sweepTimer = setTimeout(() => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => sweep(), { timeout: 10000 });
+    else sweep();
+  }, ms);
+}
+
+/** The pictures this tab still holds: on the open board, in its undo and redo, copied. */
+function heldAssets() {
+  const held = usedAssets(editor.board.all());
+  for (const step of [...editor.board.undoStack, ...editor.board.redoStack]) {
+    usedAssets(step.before, held);
+    usedAssets(step.after, held);
+  }
+  return usedAssets(editor.clipboard ?? [], held);
+}
+
+async function sweep() {
+  try {
+    const counts = await store.sweepAssets({ keep: heldAssets() });
+    if (!counts) return; // the store waits for other tabs: next time
+    try { localStorage.setItem(SWEPT, String(Date.now())); } catch { /* swept again next time */ }
+    console.debug('pictures swept:', counts);
+  } catch (err) {
+    console.warn('sweeping the pictures:', err);
+  }
 }
 
 function rename() {
@@ -2157,7 +2200,12 @@ export function start() {
   renderer = new Renderer(canvas, editor);
   renderer.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || renderer.accent;
   texts = new TextMeasure($('textLayer'));
-  renderer.loadAsset = (id) => store.getAsset(id);
+  renderer.loadAsset = async (id) => {
+    const blob = await store.getAsset(id);
+    // not here (removed while another tab still held it, say): the others may have it
+    if (!blob) session?.want([id]);
+    return blob;
+  };
   editor.on((kind, data) => {
     if (kind === 'view') {
       renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor();
@@ -2273,6 +2321,8 @@ export function start() {
   // back from signing in to GitHub: the address is cleaned (and the board's put back) first
   const back = takeSignInReturn();
   navigate();
+  // the pictures no board uses, about once a day, once the page has settled
+  if (sweepDue(Number(localStorage.getItem(SWEPT) ?? NaN), Date.now())) scheduleSweep(15000);
   (back ? finishSignIn(back) : useCredentials())
     .catch((e) => toast(`GitHub: ${e.message}`, 8000))
     .finally(() => { updateGitHub(); ghCheck(); });

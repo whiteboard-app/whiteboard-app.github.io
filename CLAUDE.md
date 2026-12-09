@@ -55,6 +55,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   Text and pictures may be turned (`rot`, degrees about their top-left corner, kept only when
   not 0); a turned stroke is just its points turned. Every change, moves, resizes and turns
   included, is `transformItem` (p ↦ f·R·p + t) or a replacement.
+- Pictures no board uses are removed by mark and sweep (`assets.js`, `store.sweepAssets`),
+  about once a day (a few seconds after the page starts, idle) and soon after a board is
+  deleted. In one transaction over `items` and `assets`: a picture no item refers to
+  (tombstones do not count), nor what this tab holds (the open board, its undo and redo, the
+  copied items), is marked `unused: <time>`; one marked a day before or more is deleted; one
+  used again loses its mark, and so does one kept again (`putAsset` writes it unmarked), so a
+  picture being added is never deleted. Other tabs are covered only by the day: a picture
+  kept only in another tab's undo for longer comes back without its bytes, drawn as missing
+  and asked for (`need`) if the board is shared.
 - `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
   live layer (stroke in progress, lasso, selection and its resize and turning handles, eraser, laser) on
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
@@ -154,4 +163,4 @@ merge a pull request. Merging deploys the site.
    triangle; Shift for straight lines.
 5. **Touch (done):** two fingers pan and pinch, a two- or three-finger tap undoes or redoes,
    and a pen turns fingers into panning (palm rejection).
-Later: a vector PDF, removing pictures no board uses.
+Later: a vector PDF.

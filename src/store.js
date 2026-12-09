@@ -7,7 +7,12 @@
 // change is saved as the items it adds and removes, so that saving does not grow with the
 // board.
 //
+// Pictures no board uses are removed by `sweepAssets` (assets.js says how): a record of
+// `assets` may carry `unused`, the time a sweep found it so.
+//
 // Browser only. The records are plain: see board.js's `plain`.
+
+import { usedAssets, assetFate } from './assets.js';
 
 const DB = 'whiteboard';
 const VERSION = 3; // 3: `thumbs` added
@@ -23,6 +28,8 @@ const VERSION = 3; // 3: `thumbs` added
  */
 
 let dbPromise = null;
+/** waiting for other tabs to let the store be changed (see onNotice) */
+let blocked = false;
 let notice = (/** @type {'blocked' | 'ready' | 'newer'} */ what) => {};
 /**
  * Tell `fn` when the store waits for other tabs ('blocked': an older page, open elsewhere,
@@ -33,7 +40,6 @@ export function onNotice(fn) { notice = fn; }
 
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
-    let blocked = false;
     const req = indexedDB.open(DB, VERSION);
     req.onupgradeneeded = () => {
       const d = req.result;
@@ -46,9 +52,9 @@ function db() {
       // a newer version of the page, in another tab, wants to change the stores: let it
       req.result.onversionchange = () => { req.result.close(); dbPromise = null; notice('newer'); };
       resolve(req.result);
-      if (blocked) notice('ready');
+      if (blocked) { blocked = false; notice('ready'); }
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { blocked = false; reject(req.error); };
     // an older page in another tab holds the store: onsuccess comes once it is closed
     req.onblocked = () => { blocked = true; notice('blocked'); };
   }).catch((err) => { dbPromise = null; throw err; }); // the next call tries again
@@ -172,7 +178,7 @@ export async function hasThumb(id) {
   return (await result(tx.objectStore('thumbs').get(id)))?.blob instanceof Blob;
 }
 
-/** Keep a picture. @param {{id: string, blob: Blob}} asset */
+/** Keep a picture (a mark of a sweep goes: it is wanted). @param {{id: string, blob: Blob}} asset */
 export async function putAsset(asset) {
   const tx = (await db()).transaction('assets', 'readwrite');
   tx.objectStore('assets').put(asset);
@@ -183,4 +189,37 @@ export async function putAsset(asset) {
 export async function getAsset(id) {
   const tx = (await db()).transaction('assets');
   return (await result(tx.objectStore('assets').get(id)))?.blob;
+}
+
+/**
+ * Sweep the pictures (assets.js): mark those no item of any board refers to, nor `keep` (what
+ * this tab still holds: undo, the copied items, the open board), take the mark off those used
+ * again, and delete those marked a day before `now` or more. All in one transaction over
+ * items and pictures, so that a picture kept or used meanwhile is not deleted. Nothing while
+ * the store waits for other tabs (null).
+ * @param {{keep?: Iterable<string>, now?: number}} [o]
+ * @returns {Promise<{pictures: number, marked: number, unmarked: number, deleted: number}|null>}
+ */
+export async function sweepAssets({ keep = [], now = Date.now() } = {}) {
+  if (blocked) return null;
+  const tx = (await db()).transaction(['items', 'assets'], 'readwrite');
+  const counts = { pictures: 0, marked: 0, unmarked: 0, deleted: 0 };
+  const req = tx.objectStore('items').getAll();
+  req.onsuccess = () => {
+    const used = usedAssets(req.result, new Set(keep));
+    const cursor = tx.objectStore('assets').openCursor();
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (!c) return;
+      const { unused, ...rest } = c.value;
+      counts.pictures++;
+      const fate = assetFate(unused, used.has(rest.id), now);
+      if (fate === 'mark') { c.update({ ...rest, unused: now }); counts.marked++; }
+      else if (fate === 'unmark') { c.update(rest); counts.unmarked++; }
+      else if (fate === 'delete') { c.delete(); counts.deleted++; }
+      c.continue();
+    };
+  };
+  await done(tx);
+  return counts;
 }
