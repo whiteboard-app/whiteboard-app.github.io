@@ -63,6 +63,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - Items are drawn in `drawOrder` (board.js) — the stacking order (z), except that between
   two pictures highlighter goes under ink and text — on the board and in the .svg alike.
   `Editor.restack` moves the selection to the front / back or one step past what it overlaps.
+- Shapes are strokes: holding the pen still (`HOLD_MS`; ui.js runs the timer and calls
+  `Editor.hold`) has `shapes.js` recognise the stroke as a line, arrow, rectangle, ellipse or
+  triangle and give the points that draw it clean (corners as repeated points, so they stay
+  sharp); Shift draws a straight line (`straightEnd`). Files, sync and merge know nothing of it.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
@@ -129,4 +133,6 @@ merge a pull request. Merging deploys the site.
    works behind any NAT; the relay sees only ciphertext); "anyone with the
    link can edit" by default, with optional password (encrypted sync) and read-only links
    (signed changes).
-Later: shapes, a vector PDF, touch and Apple Pencil, removing pictures no board uses.
+4. **Shapes (done):** hold to straighten a stroke into a line, arrow, rectangle, ellipse or
+   triangle; Shift for straight lines.
+Later: a vector PDF, touch and Apple Pencil, removing pictures no board uses.

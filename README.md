@@ -15,6 +15,12 @@ no installation, no account; your boards stay in your browser.
   hue, in and out for how strong, a slider for brightness, and the colours used lately).
   With a drawing tablet the line follows the pen's pressure; with a mouse, a fast line comes out a little thinner. A pen's eraser end
   erases.
+- **Shapes**: hold the pen still for a moment at the end of a stroke, before lifting it, and
+  a line, an arrow, a rectangle, an ellipse (or circle) or a triangle drawn by hand is made
+  clean — at once, so you see it before you lift the pen; drawing on lets it be. What fits
+  nothing stays as drawn. Nearly level lines and rectangles are made level. With `Shift`
+  held, the pen (or highlighter) draws a straight line from where it started, in 15° steps.
+  A shape is a stroke like any other.
 - **Erase** (`E`) whole strokes by brushing over them, or — *partial* — only the parts the
   eraser passes over; three sizes. The eraser leaves text and pictures alone.
 - **Write** (`T`): click to start a text box, click a text box to change it (or double-click

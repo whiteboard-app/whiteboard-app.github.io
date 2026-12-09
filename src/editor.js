@@ -10,6 +10,7 @@
 import * as cam from './camera.js';
 import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
+import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -24,6 +25,9 @@ const TURN_PX = 26; // the turning handle is this far above the selection's box
 const SNAP_DEG = 4; // a turn this close to a quarter (or, with shift, a 15° step) is made exact
 const DRAG_PX = 4; // a press that moves less than this (on screen) is a click
 export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
+const HOLD_PX = 6; // the pen held within this (on screen) is held still
+const SHAPE_MIN_PX = 16; // a stroke smaller than this (on screen) is not made a shape
+const SHAPE_STEP_PX = 8; // a shape's points are this far apart (on screen)
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -151,6 +155,8 @@ export class Editor {
       this.gesture = {
         kind: 'draw', tool, color, size, pts: [],
         pen: e.pointerType === 'pen', p: 0.5, sx: wx, sy: wy, sp: [e.x, e.y], t: e.time ?? 0,
+        // the clean shape drawn instead (Shift's line, or what holding still made of it)
+        shape: null, shift: false, held: false, still: { x: e.x, y: e.y, t: e.time ?? 0 },
       };
       this.#addPoint(this.gesture, e, true);
     } else if (tool === 'eraser') {
@@ -213,7 +219,7 @@ export class Editor {
         g.last = [e.x, e.y];
         this.emit('view');
         return;
-      case 'draw': this.#addPoint(g, e, false); break;
+      case 'draw': this.#addPoint(g, e, false); this.#drawShape(g, e); break;
       case 'erase': this.#erase(g.last[0], g.last[1], wx, wy); g.last = [wx, wy]; break;
       case 'lasso': g.pts.push(r2(wx), r2(wy)); break;
       case 'press':
@@ -261,7 +267,8 @@ export class Editor {
     }
     if (g.kind === 'draw') {
       if (e) this.#addPoint(g, e, false, true);
-      if (g.pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts: g.pts, z: this.board.nextZ() })]);
+      const pts = g.shape ?? g.pts;
+      if (pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts, z: this.board.nextZ() })]);
     } else if (g.kind === 'lasso') {
       this.#finishLasso(g.pts);
     } else if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate') {
@@ -279,6 +286,66 @@ export class Editor {
 
   /** The gesture was taken away (the window lost the pointer): keep what was drawn. */
   pointerCancel() { this.pointerUp(null); }
+
+  // ---- shapes -------------------------------------------------------------------
+
+  /**
+   * When the pen, drawing, will have been held still long enough to make the stroke a shape
+   * (in the pointer events' time), or null: ui.js calls `hold` then.
+   */
+  holdDue() {
+    const g = this.gesture;
+    return g?.kind === 'draw' && !g.held && !g.shift ? g.still.t + HOLD_MS : null;
+  }
+
+  /**
+   * The pen is still held at `time`: if it has been held still long enough, the stroke is
+   * shown as the shape it was meant as (a line, an arrow, a rectangle, an ellipse or a
+   * triangle), and lifting the pen keeps the shape. Nothing changes when none fits. True when
+   * it was made a shape.
+   */
+  hold(time) {
+    const g = this.gesture;
+    const due = this.holdDue();
+    if (due === null || time < due) return false;
+    g.held = true; // once per stop: moving on and stopping again tries again
+    const z = this.camera.zoom;
+    const box = pointsBBox(g.pts, 3);
+    if (!box || Math.max(box[2] - box[0], box[3] - box[1]) * z < SHAPE_MIN_PX) return false;
+    const shape = recognize(g.pts);
+    if (!shape) return false;
+    g.shape = shapePoints(shape, this.#meanPressure(g.pts), SHAPE_STEP_PX / z);
+    this.emit('live');
+    return true;
+  }
+
+  #meanPressure(pts) {
+    let sum = 0;
+    for (let i = 2; i < pts.length; i += 3) sum += pts[i];
+    return r2(sum / (pts.length / 3));
+  }
+
+  /** Shift draws a straight line; a shape made by holding still lasts until the pen moves on. */
+  #drawShape(g, e) {
+    if (Math.hypot(e.x - g.still.x, e.y - g.still.y) > HOLD_PX) {
+      g.still = { x: e.x, y: e.y, t: e.time ?? g.still.t };
+      if (g.held && !g.shift) g.shape = null;
+      g.held = false;
+    }
+    if (e.shift) {
+      // from where the stroke began to where the pen is, in 15° steps
+      const a = [g.pts[0], g.pts[1]];
+      const b = straightEnd(a, cam.toWorld(this.camera, e.x, e.y));
+      g.shape = shapePoints({ kind: 'line', a, b }, this.#meanPressure(g.pts), SHAPE_STEP_PX / this.camera.zoom);
+      g.shift = true;
+    } else if (g.shift) {
+      // Shift let go: back to the stroke as drawn
+      g.shape = null;
+      g.shift = false;
+      g.held = false;
+      g.still = { x: e.x, y: e.y, t: e.time ?? g.still.t };
+    }
+  }
 
   /**
    * How far the selection can be resized, [lo, hi], so that what it holds stays within what a
@@ -402,7 +469,7 @@ export class Editor {
       stroke: null, lasso: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
       lasers: this.lasers, panning: g?.kind === 'pan',
     };
-    if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.pts };
+    if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.shape ?? g.pts };
     if (g?.kind === 'lasso') out.lasso = g.pts;
     const box = this.selectionBox();
     if (box) {

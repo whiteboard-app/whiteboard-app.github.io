@@ -1681,6 +1681,16 @@ function pointerInput(e, base = e) {
 
 function wireCanvas(canvas) {
   let active = null;
+  // the pen held still at the end of a stroke makes it a shape: the editor says when
+  let holdTimer = 0, holdAt = null;
+  const scheduleHold = () => {
+    const due = editor.holdDue();
+    if (due === holdAt) return;
+    clearTimeout(holdTimer);
+    holdAt = due;
+    if (due === null) return;
+    holdTimer = setTimeout(() => { holdAt = null; editor.hold(performance.now()); scheduleHold(); }, Math.max(0, due - performance.now()));
+  };
   canvas.addEventListener('pointerdown', (e) => {
     if (active !== null) return;
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
@@ -1694,12 +1704,14 @@ function wireCanvas(canvas) {
     canvas.setPointerCapture(e.pointerId);
     editor.pointerDown(pointerInput(e));
     if (!editor.gesture) { active = null; canvas.releasePointerCapture(e.pointerId); }
+    scheduleHold();
     updateCursor();
   });
   canvas.addEventListener('pointermove', (e) => {
     if (active !== null && e.pointerId !== active) return;
     const events = active !== null && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ce of events.length ? events : [e]) editor.pointerMove(pointerInput(ce, e));
+    if (active !== null) scheduleHold();
     sendAwareness();
     if (active === null && (editor.tool === 'lasso' || editor.tool === 'text')) {
       // over what a drag would move: the selection, a text box or picture (in the text tool a
@@ -1716,6 +1728,8 @@ function wireCanvas(canvas) {
   const end = (e) => {
     if (e.pointerId !== active) return;
     active = null;
+    clearTimeout(holdTimer);
+    holdAt = null;
     if (e.type === 'pointercancel') editor.pointerCancel();
     else editor.pointerUp(pointerInput(e));
     sendAwareness(true);
