@@ -176,6 +176,11 @@
         <button id="ghPull" type="button" title="take what was committed elsewhere into this board">get changes</button>
         <button id="ghUnlink" type="button" class="danger" title="keep the board here, forget the file">unlink</button>
       </div>
+      <details id="ghHistory">
+        <summary>history</summary>
+        <ul id="ghVersions" class="ghversions"></ul>
+        <div class="row"><button id="ghMore" type="button" title="the commits before these" hidden>older</button></div>
+      </details>
     </div>
     <div id="ghNew" hidden>
       <label class="field">repository <select id="ghRepo"></select></label>

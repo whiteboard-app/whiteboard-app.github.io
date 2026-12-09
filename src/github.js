@@ -1,5 +1,5 @@
 // The GitHub REST API, as much of it as boards need: the repositories one may write to, the
-// .svg files in one, and reading and writing one file. Ported from meditor's github.js.
+// .svg files in one, reading and writing one file, and the commits that changed it. Ported from meditor's github.js.
 //
 // Everything goes straight from the browser to api.github.com, which allows that (CORS); the
 // user's token goes nowhere else. `fetch` is injected so the tests can run against a fake.
@@ -60,6 +60,9 @@ export const isSafePath = (s) => typeof s === 'string' && s !== '' && s.length <
 
 /** A branch; branch names hold '/', so the same rule as paths. */
 export const isSafeRef = isSafePath;
+
+/** A commit's (or blob's) full sha: 40 hex digits, or 64 in a SHA-256 repository. */
+export const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s);
 
 const refuse = (what, s) => new GitHubError(400, `${JSON.stringify(String(s))} is not a valid ${what}.`);
 
@@ -183,10 +186,29 @@ export class GitHub {
     let b64 = f.content || '';
     // over 1 MB the contents API leaves `content` empty; the blob API has no such limit
     if (f.encoding === 'none' || (!f.content && f.size > 0)) {
-      if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(f.sha || '')) throw new GitHubError(400, `${path}: no blob.`);
+      if (!isSha(f.sha)) throw new GitHubError(400, `${path}: no blob.`);
       b64 = (await this.request('GET', `${repoUrl(owner, name)}/git/blobs/${f.sha}`)).content || '';
     }
     return { text: new TextDecoder().decode(base64ToBytes(b64)), sha: f.sha };
+  }
+
+  /**
+   * The commits of `ref` that changed the file at `path`, newest first, one page (of
+   * `perPage`) at a time; `more`: there are older ones.
+   * @returns {Promise<{commits: Commit[], more: boolean}>}
+   */
+  async commits(owner, name, path, ref, page = 1, perPage = 30) {
+    const p = Math.max(1, Math.floor(page) || 1), n = Math.min(100, Math.max(1, Math.floor(perPage) || 30));
+    const res = await this.request('GET', `${repoUrl(owner, name)}/commits?path=${enc(path)}&sha=${encRef(ref)}&per_page=${n}&page=${p}`, { raw: 'response' });
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new GitHubError(400, 'GitHub sent no list of commits.');
+    return { commits: data.map(slimCommit).filter(Boolean), more: /rel="next"/.test(res.headers?.get?.('link') || '') };
+  }
+
+  /** The file as it was in the commit `sha` (see getFile); null when that commit deleted it. */
+  fileAt(owner, name, path, sha) {
+    if (!isSha(sha)) return Promise.reject(refuse('commit', sha));
+    return this.getFile(owner, name, path, sha);
   }
 
   /**
@@ -212,6 +234,26 @@ function slimRepo(r) {
     defaultBranch: r.default_branch,
     canPush: !!r.permissions?.push,
     pushedAt: r.pushed_at,
+  };
+}
+
+/**
+ * @typedef {{sha: string, date: string, author: string, message: string, url: string}} Commit
+ *   `date`: when it was written (ISO), `author`: the GitHub account or else the name given
+ */
+
+/** What the list shows of a commit from the API; null for one without a proper sha. */
+export function slimCommit(c) {
+  if (!c || !isSha(c.sha)) return null;
+  const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const who = c.commit?.author ?? c.commit?.committer ?? {};
+  const url = str(c.html_url, 500);
+  return {
+    sha: c.sha,
+    date: str(who.date, 40) || str(c.commit?.committer?.date, 40),
+    author: str(c.author?.login, 100) || str(who.name, 100) || 'someone',
+    message: str(c.commit?.message, 2000),
+    url: url.startsWith('https://github.com/') ? url : '',
   };
 }
 

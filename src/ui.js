@@ -20,7 +20,7 @@ import { hsvToHex, hexToHsv, normalHex, wheelAt, wheelPoint, remember } from './
 import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
-import { merge3, fingerprint } from './merge.js';
+import { merge3, fingerprint, restoreTo } from './merge.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
@@ -1036,6 +1036,9 @@ const credStore = credentialStore(() => localStorage, () => sessionStorage);
 const auth = new Auth(GITHUB_APP, credStore);
 const PENDING = 'whiteboard:signin';
 let gh = null, ghUser = '', ghRepos = null, ghBusy = false;
+/** The history shown (of the file `key`): pages loaded, whether there are older ones. */
+let ghHist = { key: null, page: 0, more: false, loading: false };
+const fileKey = (g) => (g ? [g.owner, g.repo, g.branch, g.path].join('\n') : null);
 
 const installUrl = () => `https://github.com/apps/${encodeURIComponent(GITHUB_APP.slug)}/installations/new`;
 const fileUrl = (g) => `https://github.com/${g.owner}/${g.repo}/blob/${encodeURIComponent(g.branch)}/${g.path.split('/').map(encodeURIComponent).join('/')}`;
@@ -1142,11 +1145,13 @@ function updateGitHub() {
   $('ghOut').hidden = !!gh;
   $('ghIn').hidden = !gh;
   $('ghAppRow').hidden = !auth.enabled;
+  if (ghHist.key !== null && ghHist.key !== fileKey(gh && g)) { clearHistory(); $('ghHistory').open = false; }
   if (!gh) return;
   $('ghUser').textContent = ghUser;
   $('ghLinked').hidden = !g;
   $('ghNew').hidden = !!g;
   $('ghCommit').disabled = $('ghSave').disabled = readOnly(); // a view link: see ghWrite
+  for (const b of $('ghVersions').querySelectorAll('button.restore')) b.disabled = readOnly();
   $('ghInstallNote').hidden = !(auth.kind === 'app' && GITHUB_APP.slug);
   $('ghInstall').href = installUrl();
   if (g) {
@@ -1275,6 +1280,7 @@ async function ghWrite(g, message) {
       // `base`: what the file holds as read back, so that an item it could not keep counts as not there yet
       Object.assign(g, { sha: r.sha, base: fingerprint(fromSVG(svg, { keep: true }).items), ...look, at: Date.now() });
       await saveLink(m0, g);
+      if (meta === m0) loadHistory(); // the new commit at the top
       toast(`Committed to ${g.owner}/${g.repo}.${note}`, note ? 8000 : 4000);
       return;
     } catch (e) {
@@ -1305,6 +1311,7 @@ async function pullFrom(g, remote) {
   const m = await mergeIn(g, remote);
   g.at = Date.now();
   await saveLink(meta, g);
+  loadHistory();
   toast(`Took in the changes from GitHub.${conflictNote(m)}`, m.conflicts ? 8000 : 4000);
 }
 
@@ -1391,6 +1398,124 @@ function openFromGitHub(repo, path) {
     Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface, at: Date.now() });
     toggleGitHub(false);
     await addBoard(data, { github: g });
+  });
+}
+
+// ---- GitHub: the file's history -------------------------------------------------
+//
+// The commits that changed a linked board's file, newest first, a page at a time. A version
+// opens as a new board (not linked), or is restored: the board becomes it in one commit (one
+// undo step, shared like any change), for the usual commit to save.
+
+const when = (iso) => {
+  const d = new Date(iso);
+  return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'some time';
+};
+const firstLine = (msg) => msg.split('\n')[0].trim() || '(no message)';
+
+function clearHistory() {
+  ghHist = { key: null, page: 0, more: false, loading: false };
+  $('ghVersions').replaceChildren();
+  $('ghMore').hidden = true;
+}
+
+/** The first page of the history (`more`: the next one), when the panel shows it. */
+async function loadHistory(more = false) {
+  const g = meta?.github;
+  if (!gh || !g || !$('ghHistory').open || ghHist.loading) return;
+  const key = fileKey(g);
+  if (!more || ghHist.key !== key) { clearHistory(); ghHist.key = key; }
+  const h = ghHist;
+  h.loading = true;
+  $('ghMore').disabled = true;
+  const list = $('ghVersions');
+  try {
+    const r = await gh.commits(g.owner, g.repo, g.path, g.branch, h.page + 1);
+    if (ghHist !== h || fileKey(meta?.github) !== key) return; // another board, or started again
+    h.page++;
+    h.more = r.more;
+    list.append(...r.commits.map((c) => versionRow(g, c)));
+    if (!list.children.length) {
+      const li = document.createElement('li');
+      li.className = 'note';
+      li.textContent = 'No commits of this file on its branch yet.';
+      list.append(li);
+    }
+  } catch (e) {
+    toast(e.message, 8000);
+  } finally {
+    h.loading = false;
+    if (ghHist === h) { $('ghMore').hidden = !h.more; $('ghMore').disabled = false; }
+  }
+}
+
+/** One version in the list: when, who, what it says, and what can be done with it. */
+function versionRow(g, c) {
+  const li = document.createElement('li');
+  const head = document.createElement('div');
+  head.className = 'vhead';
+  const date = document.createElement('span');
+  date.textContent = when(c.date);
+  const who = document.createElement('span');
+  who.className = 'who';
+  who.textContent = c.author;
+  head.append(date, who);
+  const msg = document.createElement(c.url ? 'a' : 'span');
+  msg.className = 'msg';
+  msg.textContent = firstLine(c.message);
+  msg.title = c.message;
+  if (c.url) { msg.href = c.url; msg.target = '_blank'; msg.rel = 'noopener noreferrer'; }
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.textContent = 'open';
+  open.title = 'open this version as a new board (a copy, not linked)';
+  open.addEventListener('click', () => ghOpenVersion(g, c));
+  const restore = document.createElement('button');
+  restore.type = 'button';
+  restore.className = 'restore';
+  restore.textContent = 'restore';
+  restore.title = 'make this board as it was in this version (undo takes it back; commit saves it)';
+  restore.disabled = readOnly();
+  restore.addEventListener('click', () => ghRestore(g, c));
+  const btns = document.createElement('div');
+  btns.className = 'vbtns';
+  btns.append(open, restore);
+  li.append(head, msg, btns);
+  return li;
+}
+
+/** A version of the board's file, read like any file (`keep`: its items keep their ids). */
+async function versionData(g, c, keep) {
+  const f = await gh.fileAt(g.owner, g.repo, g.path, c.sha);
+  if (!f) throw new Error(`That commit deleted ${g.path}: pick an earlier version.`);
+  try { return await readBoardFile(f.text, keep); } catch (e) { throw new Error(`${g.path} in that version is not a board: ${e.message}`); }
+}
+
+function ghOpenVersion(g, c) {
+  return ghTask(async () => {
+    const data = await versionData(g, c, false);
+    ghStill();
+    data.name = `${data.name} (${when(c.date)})`;
+    toggleGitHub(false);
+    await addBoard(data);
+  });
+}
+
+function ghRestore(g, c) {
+  return ghTask(async () => {
+    if (fileKey(meta.github) !== fileKey(g)) return; // unlinked, or another board meanwhile
+    g = meta.github;
+    if (readOnly()) throw new Error('This board is view-only here: it cannot be restored to an earlier version.');
+    if (!confirm(`Make this board as it was on ${when(c.date)} (“${firstLine(c.message)}”)? Undo takes it back; commit saves it to GitHub.`)) return;
+    finishEdit();
+    const data = await versionData(g, c, true);
+    ghStill();
+    if (fileKey(meta.github) !== fileKey(g) || readOnly()) return;
+    const r = restoreTo(editor.board.all(), data.items);
+    if (!r.remove.length && !r.add.length) { toast('The board is already as in that version.'); return; }
+    editor.board.commit(r.remove, r.add);
+    if (data.skipped) toast(`Restored, without ${data.skipped} item(s) of that version that could not be read. Commit to save it.`, 8000);
+    else toast(`Restored the version of ${when(c.date)}. Commit to save it to GitHub.`, 6000);
   });
 }
 
@@ -2019,6 +2144,8 @@ export function start() {
   $('ghPath').addEventListener('input', () => { $('ghPath').dataset.auto = '0'; });
   $('ghOpen').addEventListener('toggle', async () => { if ($('ghOpen').open && gh) { await fillRepos($('ghOpenRepo')); listGitHubFiles(); } });
   $('ghOpenRepo').addEventListener('change', listGitHubFiles);
+  $('ghHistory').addEventListener('toggle', () => { if ($('ghHistory').open) loadHistory(); });
+  $('ghMore').addEventListener('click', () => loadHistory(true));
   auth.onchange = () => { useCredentials().catch(() => {}).finally(updateGitHub); };
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   addEventListener('storage', shareChanged);

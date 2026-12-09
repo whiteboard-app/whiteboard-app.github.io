@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { merge3, fingerprint, itemHash } from '../src/merge.js';
+import { merge3, fingerprint, itemHash, restoreTo } from '../src/merge.js';
 import { makeStroke, makeText, transformItem } from '../src/board.js';
 
 const pen = (id, x, z = 1) => makeStroke({ id, tool: 'pen', color: '#000000', size: 2, pts: [x, 0, 0.5, x + 10, 0, 0.5], z });
@@ -122,4 +122,19 @@ test('a commit records what the file holds as read back: an item it could not ke
   assert.deepEqual(m.remove, []);
   assert.deepEqual(m.add.map((it) => it.id), ['n']);
   assert.ok(m.items.some((it) => it.id === 'q'));
+});
+
+test('restoring a version: what differs is replaced, what it lacks removed, the rest left alone', () => {
+  const a = pen('a', 0), b = pen('b', 50, 2), c = pen('c', 100, 3);
+  const then = [a, b, c];
+  const now = [a, transformItem(b, 1, 0, 20), pen('d', 200, 4)]; // b moved, c deleted, d added
+  const r = restoreTo(now, then);
+  assert.deepEqual(r.remove.sort(), ['b', 'd']);
+  assert.deepEqual(ids(r.add), ['b', 'c']);
+  assert.equal(r.add.find((it) => it.id === 'b'), b);
+  // applied, the board is the version again; a second time, nothing is left to do
+  const gone = new Set(r.remove);
+  const after = [...now.filter((it) => !gone.has(it.id)), ...r.add];
+  assert.deepEqual(fingerprint(after), fingerprint(then));
+  assert.deepEqual(restoreTo(after, then), { remove: [], add: [] });
 });
