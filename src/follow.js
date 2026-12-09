@@ -1,11 +1,16 @@
 // Following the presenter: on a shared board, one person presents and the others see what
 // they see.
 //
-// A presenter puts `v: {r: [x0, y0, x1, y1], age}` into every awareness message (session.js):
+// A presenter puts `v: {r: [x0, y0, x1, y1], age, id}` into every awareness message (session.js):
 // `r` the world rectangle their window shows (so that windows of any size can show it whole),
 // `age` how many milliseconds ago they started presenting. The age, not a time, so that
 // clocks that differ do not matter: each browser counts the start in its own clock, when the
-// first message comes. Only one presenter matters at a time: the one who started last.
+// first message comes. Only one presenter matters at a time: the one who started last. That
+// start includes the message's way over the network, so starts closer than TIE_MS are a tie,
+// which the greater peer id wins: two people who click "present" at about the same time
+// would otherwise each see the other as the later one, and both stop. `id` names the
+// presentation (random, chosen when it starts): a follower who stopped following one is not
+// pulled back into it when its presenter is seen again after a pause.
 //
 // Awareness comes from anyone on the board, view links included: every field is checked.
 //
@@ -15,12 +20,14 @@ const MAX_COORD = 1e9; // farther than anyone draws
 const MAX_SIZE = 1e7; // wider than a window shows at the least zoom
 const MIN_SIZE = 1e-3;
 const MAX_AGE = 7 * 24 * 3600 * 1000;
+const TIE_MS = 500;
+const ID = /^[A-Za-z0-9_-]{1,24}$/;
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
 /**
  * A presenter's view from awareness, or null when it is not one.
- * @returns {{rect: [number, number, number, number], age: number} | null}
+ * @returns {{rect: [number, number, number, number], age: number, id: string | null} | null}
  */
 export function readView(v) {
   if (!v || typeof v !== 'object' || !Array.isArray(v.r) || v.r.length !== 4 || !v.r.every(num)) return null;
@@ -29,21 +36,27 @@ export function readView(v) {
   const w = x1 - x0, h = y1 - y0;
   if (!(w >= MIN_SIZE && h >= MIN_SIZE && w <= MAX_SIZE && h <= MAX_SIZE)) return null;
   const age = num(v.age) ? Math.min(MAX_AGE, Math.max(0, v.age)) : 0;
-  return { rect: [x0, y0, x1, y1], age };
+  const id = typeof v.id === 'string' && ID.test(v.id) ? v.id : null;
+  return { rect: [x0, y0, x1, y1], age, id };
 }
 
-/** The awareness field for this browser's view `rect`, presenting since `start` (ms, `now`'s clock). */
-export function viewField(rect, start, now) {
+/**
+ * The awareness field for this browser's view `rect`, presenting since `start` (ms, `now`'s
+ * clock), the presentation `id` (if given).
+ */
+export function viewField(rect, start, now, id) {
   const r2 = (x) => Math.round(x * 100) / 100;
-  return { r: rect.map(r2), age: Math.max(0, Math.round(now - start)) };
+  const f = { r: rect.map(r2), age: Math.max(0, Math.round(now - start)) };
+  if (id) f.id = id;
+  return f;
 }
 
-/** Is a the later start? Ties (the same millisecond) go to the greater peer id, everywhere alike. */
-const later = (a, b) => a.start > b.start || (a.start === b.start && a.peer > b.peer);
+/** Is a the later start? Starts closer than TIE_MS are a tie: the greater peer id, everywhere alike. */
+const later = (a, b) => Math.abs(a.start - b.start) < TIE_MS ? a.peer > b.peer : a.start > b.start;
 
 /**
  * Who presents, as this browser sees it.
- * @typedef {{peer: string, rect: [number, number, number, number], start: number}} Presenter
+ * @typedef {{peer: string, rect: [number, number, number, number], start: number, id: string | null}} Presenter
  */
 export class Presenters {
   constructor() {
@@ -59,7 +72,8 @@ export class Presenters {
     const view = readView(v);
     if (!view) { this.all.delete(peer); return; }
     const had = this.all.get(peer);
-    this.all.set(peer, { peer, rect: view.rect, start: had ? had.start : now - view.age });
+    const same = had && had.id === view.id;
+    this.all.set(peer, { peer, rect: view.rect, start: same ? had.start : now - view.age, id: view.id });
   }
 
   /** A peer went (or said bye). */

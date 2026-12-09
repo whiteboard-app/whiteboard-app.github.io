@@ -62,7 +62,9 @@ no installation, no account; your boards stay in your browser.
   window show what yours shows, as you move and zoom, whatever the size of their window. They
   see *Following …* at the top with a *stop* button; moving or zooming themselves stops
   following too, and *follow* (on that bar, or by your name in the share panel) takes them
-  back. Whoever starts presenting last is followed; a view-only link can present as well.
+  back. Whoever starts presenting last is followed (two who start within half a second: the
+  same one of them everywhere); a view-only link can present as well. A view zoomed out
+  beyond what a much smaller window can show is shown by its middle, and the bar says so.
 - **White or black**: start a *whiteboard* or a *blackboard* (☰), or switch a board with
   *white / black* at the bottom. What is drawn shows on either: on the blackboard black ink
   is white chalk and dark colours are shown lighter, and back on white they are as drawn.
@@ -84,8 +86,9 @@ no installation, no account; your boards stay in your browser.
   changes, and where the same item was changed on both, the change made here wins.
   *history* lists the commits that changed the board's file (when, who, and the message;
   *older* for more): *open* opens that version as a new board, a copy not linked to the
-  file, and *restore* makes the board as it was then — one step, which undo takes back, and
-  which those sharing the board see — for *commit* to save. *open a
+  file, and *restore* makes the board as it was then, its name and paper too — the drawing
+  in one step, which undo takes back, and which those sharing the board see — for *commit* to
+  save (it takes in what was committed since first, so that the commit is that version). *open a
   board from GitHub* lists a repository's .svg files. The token stays in this browser and is
   sent only to GitHub.
 

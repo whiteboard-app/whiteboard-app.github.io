@@ -28,4 +28,9 @@ test('a file of the selection only is named after the board', () => {
   assert.equal(selectionName('Lecture 3'), 'Lecture 3 (selection)');
   assert.equal(fileName(selectionName('Lecture 3'), 'png'), 'Lecture 3 (selection).png');
   assert.equal(selectionName('  '), 'whiteboard (selection)');
+  // a long name: the mark stays, so the file is not named as the whole board's
+  const long = 'Lecture notes '.repeat(15);
+  assert.notEqual(fileName(selectionName(long), 'png'), fileName(long, 'png'));
+  assert.match(fileName(selectionName(long), 'png'), / \(selection\)\.png$/);
+  assert.match(fileName(selectionName('x'.repeat(99) + '😀'), 'png'), /^x{99} \(selection\)\.png$/, 'not half an emoji');
 });
