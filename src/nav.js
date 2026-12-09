@@ -57,6 +57,11 @@ export function shareHash(id, share, edit) {
   return `#${q}`;
 }
 
+/** The name of a file of a board's selection only: the board's, marked as a part of it. */
+export function selectionName(name) {
+  return `${String(name).trim() || 'whiteboard'} (selection)`;
+}
+
 /** A file name for a board: its name, without what file systems refuse, and .svg (or `ext`). */
 export function fileName(name, ext = 'svg') {
   const base = String(name)

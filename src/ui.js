@@ -8,7 +8,7 @@ import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { imagePDF, rgbOf, pageSize } from './pdf.js';
 import { toScreen, toWorld } from './camera.js';
-import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js';
+import { boardFromHash, parseHash, hashFor, shareHash, fileName, selectionName } from './nav.js';
 import { Replica, cmp, validVersion } from './sync.js';
 import { Session } from './session.js';
 import { RelayTransport, TabTransport, both } from './net.js';
@@ -671,42 +671,88 @@ function download(blob, name) {
 const MAX_PIXELS = 4096 * 4096; // a .png or .pdf of a big board is drawn smaller: the most a canvas can hold on iOS
 const MAX_CANVAS = 16384; // the widest canvas browsers take
 
-/** Save the board as a file: 'svg', 'png' or 'pdf'. */
-async function exportAs(kind) {
+/** A canvas with a picture of `items` (their .svg, `svg`) at `scale` pixels a unit, or fewer. */
+async function pictureOf(items, svg, scale) {
+  const [, , w, h] = boardBox(items);
+  const [W, H] = pixelSize(w, h, scale, MAX_PIXELS, MAX_CANVAS);
+  return { canvas: await rasterize(svg, W, H), w, h, W, H };
+}
+
+const pngOf = (canvas) => new Promise((resolve, reject) => {
+  try { canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture could not be made'))), 'image/png'); } catch (e) { reject(e); }
+});
+
+/** Say which pictures among `items` are not here yet, and so not in what is made of them. */
+async function warnMissing(items, what) {
+  const lost = (await missingAssets(items)).length;
+  if (lost) toast(`${lost} picture(s) have not reached this browser yet, and are not in ${what}.`, 8000);
+}
+
+/** Why a picture of text boxes could not be made, as the toast says it. */
+const pictureError = (err, what) => (err?.name === 'SecurityError'
+  // Safari will not let a page read a picture with text boxes in it
+  ? `This browser does not let the page make ${what} of text boxes. Save it as .svg and open that in another browser.`
+  : `${what[0].toUpperCase()}${what.slice(1)} could not be made: ${err?.message ?? err}`);
+
+/** Save the board as a file: 'svg', 'png' or 'pdf'; with `selection`, only what is selected. */
+async function exportAs(kind, selection = false) {
   if (!meta) return;
   finishEdit();
   toggleExport(false);
-  const items = editor.board.all();
-  const lost = (await missingAssets(items)).length;
-  if (lost) toast(`${lost} picture(s) have not reached this browser yet, and are not in the file.`, 8000);
-  const svg = await boardSVG(items);
-  if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(meta.name)); return; }
-  const [, , w, h] = boardBox(items);
-  const [W, H] = pixelSize(w, h, kind === 'pdf' ? 3 : 2, MAX_PIXELS, MAX_CANVAS);
+  const items = selection ? editor.selectedItems() : editor.board.all();
+  if (selection && !items.length) return;
+  const name = selection ? selectionName(meta.name) : meta.name;
+  await warnMissing(items, 'the file');
+  const svg = await boardSVG(items, { ...boardLook(), name });
+  if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(name)); return; }
   try {
-    const canvas = await rasterize(svg, W, H);
-    if (kind === 'png') {
-      const blob = await new Promise((resolve, reject) => { try { canvas.toBlob(resolve, 'image/png'); } catch (e) { reject(e); } });
-      if (!blob) throw new Error('the picture could not be made');
-      download(blob, fileName(meta.name, 'png'));
-    } else {
+    const { canvas, w, h, W, H } = await pictureOf(items, svg, kind === 'pdf' ? 3 : 2);
+    if (kind === 'png') download(await pngOf(canvas), fileName(name, 'png'));
+    else {
       const rgba = canvas.getContext('2d').getImageData(0, 0, W, H).data;
       const fill = parseInt(lookOf(surfaceOf()).fill.slice(1), 16);
       const rgb = rgbOf(rgba, [fill >> 16, (fill >> 8) & 255, fill & 255]);
-      const pdf = await imagePDF({ width: W, height: H, rgb, page: pageSize(w, h), title: meta.name });
-      download(new Blob([pdf], { type: 'application/pdf' }), fileName(meta.name, 'pdf'));
+      const pdf = await imagePDF({ width: W, height: H, rgb, page: pageSize(w, h), title: name });
+      download(new Blob([pdf], { type: 'application/pdf' }), fileName(name, 'pdf'));
     }
   } catch (err) {
-    // Safari will not let a page read a picture with text boxes in it
-    toast(err?.name === 'SecurityError'
-      ? `This browser does not let the page make a .${kind} of text boxes. Save it as .svg and open that in another browser.`
-      : `The .${kind} could not be made: ${err?.message ?? err}`, 8000);
+    toast(pictureError(err, `a .${kind}`), 8000);
   }
+}
+
+/** Put a .png of the selection on the clipboard, to paste into another program. */
+function copyPicture() {
+  if (!meta || !editor.selection.size) return;
+  finishEdit();
+  toggleExport(false);
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    toast('This browser cannot put a picture on the clipboard: save the selection as .png instead.', 6000);
+    return;
+  }
+  const items = editor.selectedItems();
+  // the picture is made while the clipboard waits for it: Safari takes a picture only so,
+  // within the click or key that asked for it
+  const png = (async () => {
+    await warnMissing(items, 'the picture');
+    const svg = await boardSVG(items, { ...boardLook(), name: selectionName(meta.name) });
+    return pngOf((await pictureOf(items, svg, 2)).canvas);
+  })();
+  let made = null;
+  png.catch((err) => { made = err; });
+  navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+    .then(() => toast('The selection is copied as a picture.'))
+    .catch((err) => toast(made ? pictureError(made, 'the picture') : `The picture could not be copied: ${err?.message ?? err}`, 8000));
 }
 
 function toggleExport(show = $('exportPanel').hidden) {
   $('exportPanel').hidden = !show;
   $('exportBtn').setAttribute('aria-expanded', String(show));
+  if (show) updateExport();
+}
+
+/** The export panel offers the selection only while there is one. */
+function updateExport() {
+  $('exportSelection').hidden = !editor.selection.size;
 }
 
 /** Keep a picture read from a file under the SHA-256 of its bytes. @returns that id */
@@ -1312,6 +1358,7 @@ function updateToolbar() {
       button('icon', 'backward (Ctrl+[)', false, () => editor.restack('backward'), icon(['M12 5v12', 'M7 12l5 5 5-5'])),
       button('icon', 'forward (Ctrl+])', false, () => editor.restack('forward'), icon(['M12 19V7', 'M7 12l5-5 5 5'])),
       button('icon', 'to the front (Ctrl+Shift+])', false, () => editor.restack('front'), icon(['M12 20V8', 'M7 13l5-5 5 5', 'M5 4h14'])),
+      button('icon', 'copy as picture (Ctrl+Shift+C)', false, copyPicture, icon(['M4 6h16v12H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M15.5 9.5h.01'])),
     );
   }
   if (editor.tool === 'laser' || editor.tool === 'pan') {
@@ -1606,6 +1653,7 @@ function onKeyDown(e) {
     if (k === 'z') act(() => (e.shiftKey ? editor.redo() : editor.undo()));
     else if (k === 'y') act(() => editor.redo());
     else if (k === 'a') act(() => editor.selectAll());
+    else if (k === 'c' && e.shiftKey) act(copyPicture);
     // Ctrl+C, X, V: the copy, cut and paste events (they see the system clipboard)
     else if (k === 'd') act(() => editor.duplicate());
     else if (e.code === 'BracketRight') act(() => editor.restack(e.shiftKey ? 'front' : 'forward'));
@@ -1654,6 +1702,7 @@ export function start() {
     else if (kind === 'history') updateHistory();
     else if (kind === 'edit') startEdit(data);
     if (kind === 'tool' || kind === 'style' || kind === 'selection') updateToolbar();
+    if (kind === 'selection') updateExport();
   });
 
   resize();
@@ -1687,6 +1736,10 @@ export function start() {
   $('saveSVG').addEventListener('click', () => exportAs('svg'));
   $('savePNG').addEventListener('click', () => exportAs('png'));
   $('savePDF').addEventListener('click', () => exportAs('pdf'));
+  $('copyPicture').addEventListener('click', copyPicture);
+  $('saveSelSVG').addEventListener('click', () => exportAs('svg', true));
+  $('saveSelPNG').addEventListener('click', () => exportAs('png', true));
+  $('saveSelPDF').addEventListener('click', () => exportAs('pdf', true));
   $('theme').addEventListener('click', toggleTheme);
   $('zoomIn').addEventListener('click', () => editor.zoomBy(1.25));
   $('zoomOut').addEventListener('click', () => editor.zoomBy(0.8));

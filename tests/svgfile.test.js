@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toSVG, fromSVG, readItem, TEXT_CSS } from '../src/svgfile.js';
+import { toSVG, fromSVG, readItem, boardBox, TEXT_CSS } from '../src/svgfile.js';
 import { makeStroke, makeText, makeImage } from '../src/board.js';
 
 const items = [
@@ -158,4 +158,17 @@ test('text boxes are laid out in files as on the board: display maths keeps its 
   const svg = toSVG([t]);
   assert.match(TEXT_CSS, /math\[display="block"\]\{margin:0\.25em 0\}/);
   assert.ok(svg.includes('math[display=&quot;block&quot;]{margin:0.25em 0}'), svg);
+});
+
+test('a file of some items only is framed around them, and holds only them', () => {
+  const near = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
+  const far = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [5000, 5000, 0.5, 5010, 5000, 0.5], z: 2 });
+  const [x, y, w, h] = boardBox([far]);
+  assert.ok(w < 200 && h < 200, 'the frame is around the selection, not the board');
+  const svg = toSVG([far], { name: 'Board (selection)' });
+  assert.match(svg, new RegExp(`viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}"`));
+  const back = fromSVG(svg);
+  assert.equal(back.items.length, 1);
+  assert.equal(back.name, 'Board (selection)');
+  assert.ok(!svg.includes(near.id));
 });

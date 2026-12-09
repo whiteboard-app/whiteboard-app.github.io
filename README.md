@@ -59,7 +59,9 @@ no installation, no account; your boards stay in your browser.
   clicking its name. *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
   shows in any browser and on GitHub — with the board itself (pictures included) kept inside
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size,
-  *.pdf* one page the size of the board.
+  *.pdf* one page the size of the board. With something selected, the same menu also saves
+  only the selection, or copies it as a picture (`Ctrl+Shift+C`, or the picture button next
+  to the stacking arrows) to paste into another program.
 - **GitHub**: sign in (with GitHub, or with a personal access token that may read and write
   *Contents*) and *save to GitHub* puts the board in a repository as that same .svg file.
   The dot on the button turns amber when the board has changed since its last commit;

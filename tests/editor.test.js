@@ -154,6 +154,16 @@ test('delete, copy and paste, cut, duplicate, select all, recolour', () => {
   assert.deepEqual(back.pts.slice(0, 2), [10, 10], 'a cut pastes back in place');
 });
 
+test('the selected items, bottom to top, for a picture of the selection', () => {
+  const a = pen(10, 10), b = { ...pen(10, 40), z: 5 }, c = { ...pen(10, 80), z: 3 };
+  const ed = setup([a, b, c].map(Object.freeze));
+  assert.deepEqual(ed.selectedItems(), []);
+  ed.setSelection([b.id, c.id]);
+  assert.deepEqual(ed.selectedItems().map((it) => it.id), [c.id, b.id]);
+  ed.deleteSelection();
+  assert.deepEqual(ed.selectedItems(), [], 'nothing once it is gone');
+});
+
 test('undo takes away what was selected from the selection', () => {
   const ed = setup();
   drag(ed, line(0, 0, 50, 0));
