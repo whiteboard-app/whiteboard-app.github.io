@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GitHub, isConflict, isSafePath, bytesToBase64 } from '../src/github.js';
+import { GitHub, isConflict, isSafePath, bytesToBase64, slimCommit } from '../src/github.js';
 
 /** A fake fetch: answers by "METHOD path" from `routes`, records the calls. */
 function fake(routes) {
@@ -11,8 +11,8 @@ function fake(routes) {
     calls.push({ key, init, body: init.body ? JSON.parse(init.body) : undefined });
     const r = routes[key];
     if (!r) return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
-    const [status, data] = typeof r === 'function' ? r(init) : r;
-    return new Response(status === 204 ? null : JSON.stringify(data), { status });
+    const [status, data, headers] = typeof r === 'function' ? r(init) : r;
+    return new Response(status === 204 ? null : JSON.stringify(data), { status, headers });
   };
   return { fetchImpl, calls };
 }
@@ -73,4 +73,53 @@ test('the .svg files of a branch', async () => {
   });
   const r = await new GitHub('t', fetchImpl).svgFiles('o', 'r', 'main');
   assert.deepEqual(r.files.map((f) => f.path), ['boards/a.svg', 'b.SVG']);
+});
+
+const commit = (sha, extra = {}) => ({
+  sha,
+  html_url: `https://github.com/o/r/commit/${sha}`,
+  author: { login: 'ann' },
+  commit: { author: { name: 'Ann A.', date: '2026-12-01T10:00:00Z' }, message: 'Add the board\n\nwith details' },
+  ...extra,
+});
+
+test('the commits that changed a file, a page at a time, newest first', async () => {
+  const s1 = '1'.repeat(40), s2 = '2'.repeat(40), s3 = '3'.repeat(40);
+  const { fetchImpl, calls } = fake({
+    'GET /repos/o/r/commits?path=boards/a%20b.svg&sha=feature%2Fx&per_page=2&page=1': [200, [commit(s1), commit(s2, { author: null })],
+      { link: '<https://api.github.com/repositories/1/commits?page=2>; rel="next"' }],
+    'GET /repos/o/r/commits?path=boards/a%20b.svg&sha=feature%2Fx&per_page=2&page=2': [200, [commit(s3), { sha: 'nope' }]],
+  });
+  const gh = new GitHub('t', fetchImpl);
+  const first = await gh.commits('o', 'r', 'boards/a b.svg', 'feature/x', 1, 2);
+  assert.equal(first.more, true);
+  assert.deepEqual(first.commits.map((c) => c.sha), [s1, s2]);
+  assert.deepEqual(first.commits[0], { sha: s1, date: '2026-12-01T10:00:00Z', author: 'ann', message: 'Add the board\n\nwith details', url: `https://github.com/o/r/commit/${s1}` });
+  assert.equal(first.commits[1].author, 'Ann A.', 'no GitHub account: the name in the commit');
+  const second = await gh.commits('o', 'r', 'boards/a b.svg', 'feature/x', 2, 2);
+  assert.equal(second.more, false);
+  assert.deepEqual(second.commits.map((c) => c.sha), [s3], 'a commit without a proper sha is left out');
+  assert.equal(calls.length, 2);
+});
+
+test('a commit from the API is taken only as plain strings', () => {
+  assert.equal(slimCommit({ sha: '../x' }), null);
+  assert.equal(slimCommit(null), null);
+  const c = slimCommit({ sha: 'a'.repeat(40), html_url: 'javascript:alert(1)', author: { login: 7 }, commit: { message: { evil: 1 }, author: { name: '<b>x</b>', date: 5 } } });
+  assert.deepEqual(c, { sha: 'a'.repeat(40), date: '', author: '<b>x</b>', message: '', url: '' });
+});
+
+test('a version of the file is read at its commit; a deleted one is null; a bad sha is refused', async () => {
+  const sha = 'c'.repeat(40);
+  const { fetchImpl, calls } = fake({
+    [`GET /repos/o/r/contents/a.svg?ref=${sha}`]: [200, { type: 'file', sha: 'f'.repeat(40), size: 6, encoding: 'base64', content: b64('<svg/>') }],
+  });
+  const gh = new GitHub('t', fetchImpl);
+  assert.equal((await gh.fileAt('o', 'r', 'a.svg', sha)).text, '<svg/>');
+  assert.equal(await gh.fileAt('o', 'r', 'a.svg', 'd'.repeat(40)), null);
+  const n = calls.length;
+  for (const bad of ['main', '../../user', 'C'.repeat(40), 'c'.repeat(39)]) await assert.rejects(gh.fileAt('o', 'r', 'a.svg', bad));
+  await assert.rejects(gh.commits('o', 'r', '../x.svg', 'main'));
+  await assert.rejects(gh.commits('o', 'r', 'a.svg', 'a/../../b'));
+  assert.equal(calls.length, n, 'refused before any request');
 });

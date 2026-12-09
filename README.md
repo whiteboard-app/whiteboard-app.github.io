@@ -81,7 +81,11 @@ no installation, no account; your boards stay in your browser.
   The dot on the button turns amber when the board has changed since its last commit;
   *commit* writes it, *get changes* takes in what was committed elsewhere (opening the board
   does that too). When both changed, they are merged item by item: each side keeps its own
-  changes, and where the same item was changed on both, the change made here wins. *open a
+  changes, and where the same item was changed on both, the change made here wins.
+  *history* lists the commits that changed the board's file (when, who, and the message;
+  *older* for more): *open* opens that version as a new board, a copy not linked to the
+  file, and *restore* makes the board as it was then — one step, which undo takes back, and
+  which those sharing the board see — for *commit* to save. *open a
   board from GitHub* lists a repository's .svg files. The token stays in this browser and is
   sent only to GitHub.
 

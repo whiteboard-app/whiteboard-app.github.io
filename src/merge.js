@@ -78,3 +78,25 @@ export function merge3(base, local, remote) {
   out.sort((a, b) => a.z - b.z);
   return { items: out, remove, add, conflicts, differs };
 }
+
+/**
+ * What turns the board here (`local`) into `target` (an earlier version of its file, read
+ * with its ids kept): the items that differ are replaced, those not in it removed, the rest
+ * left alone. As with merge3, `remove` and `add` go onto the board as one commit.
+ * @param {import('./board.js').Item[]} local
+ * @param {import('./board.js').Item[]} target
+ * @returns {{remove: string[], add: import('./board.js').Item[]}}
+ */
+export function restoreTo(local, target) {
+  const L = new Map(local.map((it) => [it.id, it]));
+  const T = new Set(target.map((it) => it.id));
+  const remove = [], add = [];
+  for (const it of local) if (!T.has(it.id)) remove.push(it.id);
+  for (const it of target) {
+    const l = L.get(it.id);
+    if (l && itemHash(l) === itemHash(it)) continue;
+    if (l) remove.push(it.id);
+    add.push(it);
+  }
+  return { remove, add };
+}
