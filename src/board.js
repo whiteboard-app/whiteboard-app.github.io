@@ -212,6 +212,18 @@ export class Board {
     return b;
   }
 
+  /**
+   * The items wholly below the line y = `at` (axis 'y': their box's top at or below it), or
+   * wholly right of x = `at` (axis 'x'), bottom to top: what inserting space there moves.
+   * A turned item counts by the box around it as turned.
+   */
+  beyond(axis, at) {
+    const k = axis === 'x' ? 0 : 1;
+    const out = [];
+    for (const it of this.items.values()) if (it.bbox[k] >= at) out.push(it);
+    return out.sort(byZ);
+  }
+
   /** A z above every item so far. */
   nextZ() { return ++this.maxZ; }
 

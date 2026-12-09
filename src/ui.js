@@ -1813,7 +1813,7 @@ function updateToolbar() {
       button('icon', 'copy as picture (Ctrl+Shift+C)', false, copyPicture, icon(['M4 6h16v12H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M15.5 9.5h.01'])),
     );
   }
-  if (editor.tool === 'laser' || editor.tool === 'pan') {
+  if (editor.tool === 'laser' || editor.tool === 'pan' || editor.tool === 'space') {
     custom.hidden = true;
     toggleColor(false);
     $('swatches').replaceChildren();
@@ -1872,6 +1872,10 @@ function updateCursor() {
   const handle = { rotate: 'turn', scale: 'scale' }[editor.gesture?.kind] ?? (editor.gesture ? null : overHandle);
   c.classList.toggle('over-turn', handle === 'turn');
   c.classList.toggle('over-scale', handle === 'scale');
+  // inserting space: which way, once the drag has told
+  const axis = editor.gesture?.kind === 'space' ? editor.gesture.axis : null;
+  c.classList.toggle('space-y', axis === 'y');
+  c.classList.toggle('space-x', axis === 'x');
 }
 
 // ---- text ---------------------------------------------------------------------
@@ -2172,7 +2176,7 @@ function onKeyDown(e) {
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
   if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false); return act(() => editor.clearSelection()); }
-  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
+  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', i: 'space', k: 'laser' };
   if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
 
@@ -2213,7 +2217,10 @@ export function start() {
       if (following && editor.camera !== followCam) stopFollowing();
       if (presenting !== null) sendAwareness();
     }
-    else if (kind === 'live' || kind === 'selection') renderer.request();
+    else if (kind === 'live' || kind === 'selection') {
+      renderer.request();
+      if (editor.gesture?.kind === 'space') updateCursor();
+    }
     else if (kind === 'hidden') renderer.invalidate(data);
     else if (kind === 'history') updateHistory();
     else if (kind === 'edit') startEdit(data);

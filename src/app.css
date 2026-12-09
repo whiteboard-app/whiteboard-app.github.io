@@ -112,6 +112,9 @@ a { color: var(--ink-soft); }
 .board.tool-lasso.over-selection { cursor: move; }
 .board.tool-lasso.over-scale { cursor: nwse-resize; }
 .board.tool-lasso.over-turn { cursor: grab; }
+.board.tool-space { cursor: all-scroll; }
+.board.tool-space.space-y { cursor: row-resize; }
+.board.tool-space.space-x { cursor: col-resize; }
 .board.tool-pan, .board.panning { cursor: grab; }
 .board.grabbing { cursor: grabbing; }
 
@@ -195,7 +198,11 @@ mtd.wb-right { text-align: right; }
 #boardName:hover { border-color: var(--rule-soft); }
 #boardName:focus { border-color: var(--rule); background: var(--panel); }
 
-.toolbar { top: 12px; left: 50%; transform: translateX(-50%); }
+/* a window too narrow for the toolbar: it goes on in a second row */
+.toolbar {
+  top: 12px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; row-gap: 4px;
+}
 .group { display: flex; align-items: center; gap: 2px; }
 .group + .group { border-left: 1px solid var(--rule-soft); padding-left: 5px; margin-left: 3px; }
 

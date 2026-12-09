@@ -83,6 +83,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   leaves no history). Once a pen is seen (in memory only, so a page never stays deaf to fingers),
   one finger pans and fingers are ignored while the pen is down. Safari's `gesture*` events are
   ignored while fingers are down (iOS sends them for a finger pinch too).
+- Inserting space (the 'space' tool) is a gesture like a move: its first `DRAG_PX` choose a
+  level or upright line at the press, `Board.beyond` gives what lies wholly past it (by the
+  box, as turned; what the line crosses stays), those are hidden from the tiles and drawn live
+  (only what is in sight, through the index), and letting go is one `commit` of translations.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
@@ -163,4 +167,6 @@ merge a pull request. Merging deploys the site.
    triangle; Shift for straight lines.
 5. **Touch (done):** two fingers pan and pinch, a two- or three-finger tap undoes or redoes,
    and a pen turns fingers into panning (palm rejection).
+6. **Insert space (done):** drag from a line to push what is beyond it away, or back to close
+   the gap.
 Later: a vector PDF.
