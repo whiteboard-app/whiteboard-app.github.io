@@ -30,7 +30,9 @@ no installation, no account; your boards stay in your browser.
   more; `\$` is a dollar. `Esc`, `Ctrl+Enter` or a click elsewhere finishes. The browser
   draws the maths itself (MathML); what the converter does not know is shown in red.
 - **Pictures**: paste one (`Ctrl+V`), drop it on the board, or pick it with the picture
-  button. PNG, JPEG, GIF and WebP; very big ones are made smaller.
+  button. PNG, JPEG, GIF and WebP; very big ones are made smaller. A picture is kept once in
+  this browser, whatever boards use it; one that no board uses any more (deleted, or on a
+  deleted board) is removed a day or two later, unless it is used again meanwhile.
 - **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
@@ -83,7 +85,8 @@ no installation, no account; your boards stay in your browser.
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size,
   *.pdf* one page the size of the board. With something selected, the same menu also saves
   only the selection, or copies it as a picture (`Ctrl+Shift+C`, or the picture button next
-  to the stacking arrows) to paste into another program.
+  to the stacking arrows) to paste into another program. Below the list it says how much the
+  site keeps in this browser.
 - **GitHub**: sign in (with GitHub, or with a personal access token that may read and write
   *Contents*) and *save to GitHub* puts the board in a repository as that same .svg file.
   The dot on the button turns amber when the board has changed since its last commit;
