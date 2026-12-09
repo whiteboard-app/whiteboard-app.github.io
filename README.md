@@ -60,9 +60,10 @@ no installation, no account; your boards stay in your browser.
 - **Fingers** (on a touch screen): one finger draws like the mouse; two pan and pinch to zoom,
   whatever the tool. A second finger that lands just after the first (within a quarter of a
   second, or before the first has moved) takes back what the first began, so a pinch leaves no
-  stray stroke. A quick tap with two fingers undoes, with three redoes. Once a pen (an Apple
-  Pencil, a stylus) has been used on the page, fingers no longer draw: one finger pans, and
-  while the pen is down a resting hand is not heard at all.
+  stray stroke (nor takes away what you could redo). A quick tap with two fingers undoes, with
+  three redoes; the view does not move for it, and you keep following a presenter. Once a
+  pen (an Apple Pencil, a stylus) has been used on the page, fingers no longer draw: one
+  finger pans, and while the pen is down a resting hand is not heard at all.
 - **Paper**: plain, dots, grid or lines (bottom right).
 - **Share** (top right): *share and copy the link* gives a link; whoever opens it draws on
   the same board with you, live, and sees where your pointer and your laser are. *Copy

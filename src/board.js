@@ -249,6 +249,7 @@ export class Board {
     const before = remove.map((r) => this.items.get(typeof r === 'string' ? r : r.id)).filter(Boolean);
     if (!before.length && !add.length) return;
     this.#apply(before, add);
+    const redo = this.redoStack;
     this.redoStack = [];
     const top = this.undoStack[this.undoStack.length - 1];
     if (group !== undefined && top && top.group === group) {
@@ -258,18 +259,21 @@ export class Board {
       top.after = [...top.after.filter((i) => !goneNow.has(i.id)), ...add];
       return;
     }
-    this.undoStack.push({ before, after: add, group });
+    // a gesture's step keeps what could be redone before it, for takeBack to give back
+    this.undoStack.push(group !== undefined && redo.length ? { before, after: add, group, redo } : { before, after: add, group });
     if (this.undoStack.length > HISTORY) this.undoStack.shift();
   }
 
   /**
    * Take back the last step if it is `group`'s, and leave no trace of it in the history: a
-   * gesture undone as if it never was (redo cannot bring it back). True if there was one.
+   * gesture undone as if it never was (redo cannot bring it back, and what could be redone
+   * before it can be again). True if there was one.
    */
   takeBack(group) {
     const top = this.undoStack[this.undoStack.length - 1];
     if (this.readOnly || group === undefined || top?.group !== group) return false;
     this.undoStack.pop();
+    this.redoStack = top.redo ?? [];
     return this.#step([top], [], true);
   }
 
@@ -292,7 +296,8 @@ export class Board {
       const now = back ? op.after : op.before;
       const mine = new Map(now.map((it) => [it.id, it]));
       const keep = ({ id }) => (mine.has(id) ? this.items.get(id) === mine.get(id) : !this.items.has(id));
-      const kept = { ...op, before: op.before.filter(keep), after: op.after.filter(keep) };
+      const { redo, ...rest } = op;
+      const kept = { ...rest, before: op.before.filter(keep), after: op.after.filter(keep) };
       if (!kept.before.length && !kept.after.length) continue;
       if ((kept.before.length < op.before.length || kept.after.length < op.after.length) && !whole(op)) continue;
       this.#apply(back ? kept.after : kept.before, back ? kept.before : kept.after);

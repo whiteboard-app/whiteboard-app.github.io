@@ -60,8 +60,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   deleted. In one transaction over `items` and `assets`: a picture no item refers to
   (tombstones do not count), nor what this tab holds (the open board, its undo and redo, the
   copied items), is marked `unused: <time>`; one marked a day before or more is deleted; one
-  used again loses its mark, and so does one kept again (`putAsset` writes it unmarked), so a
-  picture being added is never deleted. Other tabs are covered only by the day: a picture
+  used again loses its mark (at once: `saveChange` unmarks the pictures of the items it
+  writes, so one used again and dropped again between two sweeps gets its full day), and so
+  does one kept again (`putAsset` writes it unmarked), so a picture being added is never
+  deleted. Other tabs are covered only by the day: a picture
   kept only in another tab's undo for longer comes back without its bytes, drawn as missing
   and asked for (`need`) if the board is shared.
 - `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
@@ -80,7 +82,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   zoom (`Editor.moveView`), a quick tap of two or three is undo or redo. A second finger within
   `TAKE_BACK_MS`, or before the first moved `TAKE_BACK_PX`, takes the first's gesture back
   (`Editor.abort`: nothing kept; what an eraser drag took is put back by `Board.takeBack`, which
-  leaves no history). Once a pen is seen (in memory only, so a page never stays deaf to fingers),
+  leaves no history and gives back the redo stack the drag's first commit cleared). While a tap
+  is still possible, the view the fingers move is held back (`held`, composed) and dropped if
+  it was one, so a tap neither jogs the view nor stops following. Once a pen is seen (in memory only, so a page never stays deaf to fingers),
   one finger pans and fingers are ignored while the pen is down. Safari's `gesture*` events are
   ignored while fingers are down (iOS sends them for a finger pinch too).
 - Inserting space (the 'space' tool) is a gesture like a move: its first `DRAG_PX` choose a

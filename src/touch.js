@@ -5,6 +5,8 @@
 // and redo. One finger draws like the mouse; two pan and pinch-zoom, whatever the tool; a
 // quick tap of two fingers is undo, of three redo. Once a pen has been used, fingers no longer
 // draw (palm rejection): one finger pans, and while the pen is down they are not heard at all.
+// While fingers may still be tapping, the view they move is held back, and dropped if it was a
+// tap: an undo tap does not jog the view (nor stop following a presenter).
 //
 // Pure, tested headless.
 
@@ -46,6 +48,8 @@ export class Touches {
     this.pinch = null;
     /** a tap in the making: since when, how many fingers at most, and whether it can still be one */
     this.tap = null;
+    /** how the fingers moved the view while they might be tapping, not sent yet: p ↦ f·p + (tx, ty), last about (x, y) */
+    this.held = null;
   }
 
   /** Whether any finger is on the board. */
@@ -109,15 +113,40 @@ export class Touches {
     f.x = p.x; f.y = p.y;
     if (this.tap && Math.hypot(f.x - f.x0, f.y - f.y0) > TAP_PX) this.tap.ok = false;
     if (this.mode === 'draw' && this.owner === p.id) return this.released ? [] : [{ type: 'move', id: p.id }];
-    if (this.mode === 'pan') return dx || dy ? [{ type: 'view', dx, dy, x: p.x, y: p.y, f: 1 }] : [];
+    if (this.mode === 'pan') return dx || dy ? this.#view({ type: 'view', dx, dy, x: p.x, y: p.y, f: 1 }, p.time) : [];
     if (this.mode === 'pinch' && this.pinch.ids.includes(p.id)) {
       const [mx, my, d] = this.#measure();
       const pc = this.pinch;
       const out = { type: 'view', dx: mx - pc.mx, dy: my - pc.my, x: mx, y: my, f: d / pc.d };
       Object.assign(pc, { mx, my, d });
-      return out.dx || out.dy || out.f !== 1 ? [out] : [];
+      return out.dx || out.dy || out.f !== 1 ? this.#view(out, p.time) : [];
     }
     return [];
+  }
+
+  /** Whether what the fingers do may still be a tap (and the view they move is held back). */
+  #mayTap(time) { return !!this.tap?.ok && time - this.tap.t0 <= TAP_MS; }
+
+  /** Move the view by `v`, or hold it back while the fingers may be tapping. */
+  #view(v, time) {
+    if (!this.held && !this.#mayTap(time)) return [v];
+    // as a map of the window, a view is p ↦ f·p + f·d + (1 − f)·c, d its pan and c its middle
+    const h = this.held ?? { f: 1, tx: 0, ty: 0 };
+    this.held = {
+      f: h.f * v.f,
+      tx: v.f * h.tx + v.f * v.dx + (1 - v.f) * v.x,
+      ty: v.f * h.ty + v.f * v.dy + (1 - v.f) * v.y,
+      x: v.x, y: v.y,
+    };
+    return this.#mayTap(time) ? [] : this.#release();
+  }
+
+  /** What was held back of the view, as one view about where the fingers last were. */
+  #release() {
+    const h = this.held;
+    this.held = null;
+    if (!h || (h.f === 1 && !h.tx && !h.ty)) return [];
+    return [{ type: 'view', dx: (h.tx - (1 - h.f) * h.x) / h.f, dy: (h.ty - (1 - h.f) * h.y) / h.f, x: h.x, y: h.y, f: h.f }];
   }
 
   /** @param {Pointer} p @param {boolean} cancel the browser took the pointer away @returns {Action[]} */
@@ -143,11 +172,15 @@ export class Touches {
     }
     if (!active.length) {
       const t = this.tap;
-      if (t?.ok && t.most >= 2 && p.time - t.t0 <= TAP_MS) out.push({ type: t.most === 2 ? 'undo' : 'redo' });
+      if (t?.ok && t.most >= 2 && p.time - t.t0 <= TAP_MS) {
+        out.push({ type: t.most === 2 ? 'undo' : 'redo' });
+        this.held = null; // a tap: the view stays as it was
+      }
       this.tap = null;
       this.pinch = null;
       this.mode = 'idle';
     }
+    if (this.held && !this.#mayTap(p.time)) out.unshift(...this.#release());
     return out;
   }
 
@@ -163,6 +196,7 @@ export class Touches {
         this.released = false;
       }
       for (const f of this.fingers.values()) f.ignored = true;
+      out.push(...this.#release()); // what the fingers did to the view stays
       this.mode = 'idle';
       this.pinch = null;
       this.tap = null;
