@@ -532,3 +532,123 @@ test('text is kept no longer than a board file may hold', () => {
   assert.equal(t.text.length, MAX_TEXT);
   assert.ok(readItem(plain(t), 1));
 });
+
+// ---- shapes -------------------------------------------------------------------
+
+/** press, move through screen points (16 ms apart), and leave the pointer down */
+function press(ed, pts, extra = {}) {
+  let t = 0;
+  ed.pointerDown({ x: pts[0][0], y: pts[0][1], pressure: 0.5, pointerType: 'mouse', button: 0, buttons: 1, time: t, ...extra });
+  for (const [x, y] of pts.slice(1)) ed.pointerMove({ x, y, pressure: 0.5, pointerType: 'mouse', buttons: 1, time: (t += 16), ...extra });
+  return t;
+}
+const lift = (ed, [x, y], time, extra = {}) => ed.pointerUp({ x, y, pressure: 0, pointerType: 'mouse', button: 0, buttons: 0, time, ...extra });
+const wobbly = (pts) => pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * 1.5, y + Math.cos(i * 2.3) * 1.5]);
+const rectPath = (x0, y0, x1, y1) => [...line(x0, y0, x1, y0), ...line(x1, y0, x1, y1), ...line(x1, y1, x0, y1), ...line(x0, y1, x0, y0 + 4)];
+
+test('holding the pen still at the end of a stroke makes it a shape, shown before it is lifted', async () => {
+  const { HOLD_MS } = await import('../src/shapes.js');
+  const ed = setup();
+  ed.setCamera({ x: -100, y: -100, zoom: 2 });
+  const path = wobbly(rectPath(100, 100, 400, 300));
+  const t = press(ed, path);
+  const end = path[path.length - 1];
+  assert.equal(ed.holdDue(), t + HOLD_MS);
+  assert.equal(ed.hold(t + HOLD_MS - 50), false); // not yet
+  const before = ed.live().stroke.pts;
+  assert.ok(ed.hold(t + HOLD_MS));
+  const shown = ed.live().stroke.pts;
+  assert.notDeepEqual(shown, before);
+  assert.equal(ed.holdDue(), null);
+  // a little shake does not undo it; lifting keeps the shape
+  ed.pointerMove({ x: end[0] + 2, y: end[1] + 1, pressure: 0.5, pointerType: 'mouse', buttons: 1, time: t + HOLD_MS + 20 });
+  lift(ed, [end[0] + 2, end[1] + 1], t + HOLD_MS + 40);
+  const [s] = ed.board.all();
+  assert.deepEqual(s.pts, shown);
+  // in world coordinates: a level rectangle from (−50, −50) to (100, 50)
+  const xs = s.pts.filter((_, i) => i % 3 === 0), ys = s.pts.filter((_, i) => i % 3 === 1);
+  assert.ok(Math.abs(Math.min(...xs) + 50) < 3 && Math.abs(Math.max(...xs) - 100) < 3, `${Math.min(...xs)} ${Math.max(...xs)}`);
+  assert.ok(Math.abs(Math.min(...ys) + 50) < 3 && Math.abs(Math.max(...ys) - 50) < 3);
+  assert.equal(new Set(s.pts.filter((_, i) => i % 3 === 2)).size, 1); // even pressure
+  // one undo step takes it away
+  ed.undo();
+  assert.equal(ed.board.size, 0);
+});
+
+test('a stroke goes on as drawn when nothing fits, when it is lifted at once, or when the pen moves on', () => {
+  const ed = setup();
+  // a scribble: nothing fits
+  const scribble = wobbly([[0, 0], [80, 120], [160, 10], [200, 200], [40, 160], [260, 40]].flatMap(([x, y], i, a) => (i ? line(a[i - 1][0], a[i - 1][1], x, y, 8) : [])));
+  let t = press(ed, scribble);
+  assert.equal(ed.hold(t + 600), false);
+  const raw = ed.live().stroke.pts;
+  lift(ed, scribble[scribble.length - 1], t + 620);
+  assert.deepEqual(ed.board.all()[0].pts, raw);
+  // a line lifted without holding stays as drawn
+  const wl = wobbly(line(0, 300, 400, 320, 40));
+  t = press(ed, wl);
+  lift(ed, wl[wl.length - 1], t + 16);
+  assert.ok(ed.board.all()[1].pts.length / 3 > 20);
+  // made a line, then drawn on: the shape is dropped and the stroke goes on
+  t = press(ed, wl);
+  assert.ok(ed.hold(t + 500));
+  assert.ok(ed.live().stroke.pts.length / 3 < 70);
+  const more = line(400, 320, 400, 500, 10);
+  for (const [x, y] of more) ed.pointerMove({ x, y, pressure: 0.5, pointerType: 'mouse', buttons: 1, time: (t += 16) });
+  assert.equal(ed.live().stroke.pts, ed.gesture.pts);
+  assert.equal(ed.holdDue(), t + 500); // and it can be held again
+  lift(ed, [400, 500], t + 16);
+  const last = ed.board.all()[2].pts;
+  assert.deepEqual(last.slice(-3, -1), [400, 500]);
+});
+
+test('a tiny stroke is not made a shape, and other tools do not hold', () => {
+  const ed = setup();
+  const t = press(ed, wobbly(rectPath(10, 10, 18, 16)));
+  assert.equal(ed.hold(t + 1000), false);
+  lift(ed, [10, 14], t + 1010);
+  ed.setTool('lasso');
+  press(ed, line(0, 0, 100, 100));
+  assert.equal(ed.holdDue(), null);
+  assert.equal(ed.hold(1e6), false);
+});
+
+test('the highlighter makes shapes too', () => {
+  const ed = setup();
+  ed.setTool('highlighter');
+  const t = press(ed, wobbly(line(0, 0, 300, 4, 30)));
+  assert.ok(ed.hold(t + 500));
+  lift(ed, [300, 4], t + 520);
+  const [s] = ed.board.all();
+  assert.equal(s.tool, 'highlighter');
+  assert.equal(s.pts[1], s.pts[s.pts.length - 2]); // made level
+});
+
+test('Shift draws a straight line from where the stroke began, in 15° steps', () => {
+  const ed = setup();
+  const path = wobbly(line(100, 100, 300, 220, 20));
+  const t = press(ed, path, { shift: true });
+  const live = ed.live().stroke.pts;
+  assert.deepEqual(live.slice(0, 2), ed.gesture.pts.slice(0, 2));
+  assert.equal(ed.holdDue(), null); // already straight
+  lift(ed, [300, 220], t + 16, { shift: true });
+  const [s] = ed.board.all();
+  const [x0, y0] = s.pts, [x1, y1] = s.pts.slice(-3);
+  assert.ok(Math.abs((Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI - 30) < 0.5);
+  // every point on that line
+  for (let i = 0; i < s.pts.length; i += 3) {
+    const d = Math.abs((x1 - x0) * (y0 - s.pts[i + 1]) - (x0 - s.pts[i]) * (y1 - y0)) / Math.hypot(x1 - x0, y1 - y0);
+    assert.ok(d < 0.05, `${d}`);
+  }
+});
+
+test('Shift let go while drawing goes back to the stroke as drawn', () => {
+  const ed = setup();
+  const path = wobbly(line(0, 0, 200, 50, 20));
+  let t = press(ed, path, { shift: true });
+  assert.notEqual(ed.live().stroke.pts, ed.gesture.pts);
+  ed.pointerMove({ x: 210, y: 60, pressure: 0.5, pointerType: 'mouse', buttons: 1, time: (t += 16), shift: false });
+  assert.equal(ed.live().stroke.pts, ed.gesture.pts);
+  lift(ed, [210, 60], t + 16);
+  assert.ok(ed.board.all()[0].pts.length / 3 > 15);
+});

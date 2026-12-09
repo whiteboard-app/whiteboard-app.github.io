@@ -35,6 +35,7 @@ const SHELL = [
   'src/pdf.js',
   'src/surface.js',
   'src/follow.js',
+  'src/shapes.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];
