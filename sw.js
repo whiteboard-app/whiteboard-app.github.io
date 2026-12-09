@@ -36,6 +36,7 @@ const SHELL = [
   'src/surface.js',
   'src/follow.js',
   'src/shapes.js',
+  'src/boardlist.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];

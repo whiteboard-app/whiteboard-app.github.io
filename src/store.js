@@ -1,14 +1,16 @@
 // Boards kept in this browser (IndexedDB).
 //
-// Three stores: `boards` holds one small record per board (its name, when it changed, where
-// it was looked at, its paper), `items` one record per item, keyed [board, item], and
-// `assets` the pictures, each once, keyed by the SHA-256 of its bytes. A change is saved as
-// the items it adds and removes, so that saving does not grow with the board.
+// Four stores: `boards` holds one small record per board (its name, when it changed, where
+// it was looked at, its paper), `items` one record per item, keyed [board, item], `assets`
+// the pictures, each once, keyed by the SHA-256 of its bytes, and `thumbs` a small picture
+// of each board for the boards panel, with the text it can be found by (boardlist.js). A
+// change is saved as the items it adds and removes, so that saving does not grow with the
+// board.
 //
 // Browser only. The records are plain: see board.js's `plain`.
 
 const DB = 'whiteboard';
-const VERSION = 2;
+const VERSION = 3; // 3: `thumbs` added
 
 /**
  * @typedef {{id: string, name: string, created: number, updated: number,
@@ -29,8 +31,13 @@ function db() {
       if (!d.objectStoreNames.contains('boards')) d.createObjectStore('boards', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('items')) d.createObjectStore('items', { keyPath: ['b', 'id'] });
       if (!d.objectStoreNames.contains('assets')) d.createObjectStore('assets', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('thumbs')) d.createObjectStore('thumbs', { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // a newer version of the page, in another tab, wants to change the stores: let it
+      req.result.onversionchange = () => { req.result.close(); dbPromise = null; };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('The board store is blocked by another tab of this page.'));
   });
@@ -107,10 +114,35 @@ export async function saveChange(meta, removedIds, records) {
 }
 
 export async function deleteBoard(id) {
-  const tx = (await db()).transaction(['boards', 'items'], 'readwrite');
+  const tx = (await db()).transaction(['boards', 'items', 'thumbs'], 'readwrite');
   tx.objectStore('boards').delete(id);
   tx.objectStore('items').delete(itemsOf(id));
+  tx.objectStore('thumbs').delete(id);
   return done(tx);
+}
+
+/**
+ * Keep a board's picture for the boards panel, and the text it is found by.
+ * @param {{id: string, blob: Blob, find: string, at: number}} thumb
+ */
+export async function putThumb(thumb) {
+  const tx = (await db()).transaction(['boards', 'thumbs'], 'readwrite');
+  // not for a board deleted meanwhile (in another tab, say)
+  const req = tx.objectStore('boards').getKey(thumb.id);
+  req.onsuccess = () => { if (req.result !== undefined) tx.objectStore('thumbs').put(thumb); };
+  return done(tx);
+}
+
+/** Every board's picture, by board id. @returns {Promise<Map<string, {id: string, blob: Blob, find: string, at: number}>>} */
+export async function listThumbs() {
+  const tx = (await db()).transaction('thumbs');
+  return new Map((await result(tx.objectStore('thumbs').getAll())).map((t) => [t.id, t]));
+}
+
+/** Whether board `id` has a picture yet. */
+export async function hasThumb(id) {
+  const tx = (await db()).transaction('thumbs');
+  return (await result(tx.objectStore('thumbs').getKey(id))) !== undefined;
 }
 
 /** Keep a picture. @param {{id: string, blob: Blob}} asset */

@@ -67,7 +67,10 @@ no installation, no account; your boards stay in your browser.
   *white / black* at the bottom. What is drawn shows on either: on the blackboard black ink
   is white chalk and dark colours are shown lighter, and back on white they are as drawn.
 - **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
-  clicking its name. *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
+  clicking its name. The list shows a small picture of each board (made a few seconds after
+  you stop drawing, and when you leave it), and *find a board…* narrows it down to the boards
+  whose name, or whose text boxes, have every word you type in them (`Enter` opens the
+  first). *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
   shows in any browser and on GitHub — with the board itself (pictures included) kept inside
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size,
   *.pdf* one page the size of the board. With something selected, the same menu also saves
