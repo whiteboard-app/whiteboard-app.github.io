@@ -62,8 +62,8 @@ const remoteTrails = new Map();
 /** who presents (follow.js) */
 const presenters = new Presenters();
 /** since when (performance.now()) this browser presents: the others follow its view; null when not */
-let presenting = null;
-/** the presentation followed here, `${peer}@${start}`, and the one stopped following (not followed again by itself) */
+let presenting = null, presentId = '';
+/** the presentation followed here, `${peer}@${id}`, and the one stopped following (not followed again by itself) */
 let following = null, declined = null;
 /** the camera following last set: any other is the person looking around themselves */
 let followCam = null;
@@ -325,6 +325,9 @@ function thumbEl(b, blob) {
   return box;
 }
 
+/** boards' text being read to be found by (fillBoardList): "none found" would be early */
+let indexing = false;
+
 async function fillBoardList() {
   const list = $('boardList');
   const [boards, thumbs] = await Promise.all([store.listBoards(), store.listThumbs().catch(() => new Map())]);
@@ -357,6 +360,27 @@ async function fillBoardList() {
     return li;
   }));
   filterBoardList();
+  // boards from before their text was kept to be found by (not opened since): read it now
+  const missing = boards.filter((b) => !thumbs.has(b.id));
+  if (missing.length && !indexing) indexBoards(missing);
+}
+
+/** Read the text of boards that have none kept to be found by, and keep it. */
+async function indexBoards(boards) {
+  indexing = true;
+  filterBoardList();
+  try {
+    for (const b of boards) {
+      const find = findText(await store.loadItems(b.id));
+      await store.putFindText(b.id, find);
+      for (const li of $('boardList').children) if (li.dataset.id === b.id && rowFind.has(li)) rowFind.get(li).find = find;
+    }
+  } catch (err) {
+    console.warn('boards not indexed:', err);
+  } finally {
+    indexing = false;
+    filterBoardList();
+  }
 }
 
 /** Show only the boards the search box finds. */
@@ -368,7 +392,7 @@ function filterBoardList() {
     li.hidden = !!f && !boardMatches(q, f.name, f.find);
     if (!li.hidden) shown++;
   }
-  $('boardNone').hidden = shown > 0 || !$('boardList').children.length;
+  $('boardNone').hidden = shown > 0 || !$('boardList').children.length || indexing;
 }
 
 /** The open board's new picture, into its row of the boards panel. */
@@ -718,11 +742,16 @@ function updateFollow() {
     p = presenter();
   }
   const other = p && p.peer !== PEER && 'rect' in p ? p : null;
-  const key = other ? `${other.peer}@${other.start}` : null;
+  const key = other ? `${other.peer}@${other.id ?? other.start}` : null;
   if (key !== following && key !== declined) following = key;
   else if (key !== following) following = null;
-  if (other && following) {
+  // the presenter's view, unless a gesture is under way here: it would jump under the pen
+  // (the gesture's end comes back here)
+  let partly = false;
+  if (other && following && !editor.gesture) {
     const c = fit(other.rect, innerWidth, innerHeight, 0, Infinity);
+    // beyond the least or the most zoom, only the middle of their view fits in this window
+    partly = c.zoom > 1.001 * Math.min(innerWidth / (other.rect[2] - other.rect[0]), innerHeight / (other.rect[3] - other.rect[1]));
     const now = editor.camera;
     if (Math.abs(c.zoom - now.zoom) > 1e-9 || Math.abs(c.x - now.x) * now.zoom > 0.5 || Math.abs(c.y - now.y) * now.zoom > 0.5) {
       followCam = c;
@@ -739,7 +768,7 @@ function updateFollow() {
   bar.classList.toggle('following', !!following);
   $('followDot').style.background = colorFor(p.peer);
   $('followText').textContent = p.peer === PEER ? 'You are presenting: the others follow your view'
-    : following ? `Following ${peerName(p.peer)}` : `${peerName(p.peer)} is presenting`;
+    : following ? `Following ${peerName(p.peer)}${partly ? ' (their view is too big to show whole here)' : ''}` : `${peerName(p.peer)} is presenting`;
   const btn = $('followBtn');
   btn.textContent = p.peer === PEER || following ? 'stop' : 'follow';
   btn.title = p.peer === PEER ? 'stop presenting' : following ? 'stop following: look around yourself' : `follow ${peerName(p.peer)}'s view`;
@@ -749,6 +778,7 @@ function updateFollow() {
 function togglePresent() {
   if (!session) return;
   presenting = presenting === null ? performance.now() : null;
+  presentId = newId(8);
   sendAwareness(true);
   updateFollow();
   updateShare();
@@ -793,7 +823,7 @@ function sendAwareness(force = false) {
     aw.l = { id: trailIds.get(myTrail), p: myTrail.pts, end: true };
     myTrail = null;
   }
-  if (presenting !== null) aw.v = viewField(viewRect(editor.camera, editor.width, editor.height), presenting, performance.now());
+  if (presenting !== null) aw.v = viewField(viewRect(editor.camera, editor.width, editor.height), presenting, performance.now(), presentId);
   session.aware(aw);
 }
 
@@ -1037,7 +1067,7 @@ const auth = new Auth(GITHUB_APP, credStore);
 const PENDING = 'whiteboard:signin';
 let gh = null, ghUser = '', ghRepos = null, ghBusy = false;
 /** The history shown (of the file `key`): pages loaded, whether there are older ones. */
-let ghHist = { key: null, page: 0, more: false, loading: false };
+let ghHist = { key: null, page: 0, more: false, loading: false, shas: new Set() };
 const fileKey = (g) => (g ? [g.owner, g.repo, g.branch, g.path].join('\n') : null);
 
 const installUrl = () => `https://github.com/apps/${encodeURIComponent(GITHUB_APP.slug)}/installations/new`;
@@ -1414,7 +1444,7 @@ const when = (iso) => {
 const firstLine = (msg) => msg.split('\n')[0].trim() || '(no message)';
 
 function clearHistory() {
-  ghHist = { key: null, page: 0, more: false, loading: false };
+  ghHist = { key: null, page: 0, more: false, loading: false, shas: new Set() };
   $('ghVersions').replaceChildren();
   $('ghMore').hidden = true;
 }
@@ -1422,7 +1452,8 @@ function clearHistory() {
 /** The first page of the history (`more`: the next one), when the panel shows it. */
 async function loadHistory(more = false) {
   const g = meta?.github;
-  if (!gh || !g || !$('ghHistory').open || ghHist.loading) return;
+  // a fresh start replaces a page being loaded (its answer is then dropped below)
+  if (!gh || !g || !$('ghHistory').open || (more && ghHist.loading)) return;
   const key = fileKey(g);
   if (!more || ghHist.key !== key) { clearHistory(); ghHist.key = key; }
   const h = ghHist;
@@ -1434,7 +1465,10 @@ async function loadHistory(more = false) {
     if (ghHist !== h || fileKey(meta?.github) !== key) return; // another board, or started again
     h.page++;
     h.more = r.more;
-    list.append(...r.commits.map((c) => versionRow(g, c)));
+    // commits made since the last page push it down: those already shown are not shown twice
+    const fresh = r.commits.filter((c) => !h.shas.has(c.sha));
+    for (const c of fresh) h.shas.add(c.sha);
+    list.append(...fresh.map((c) => versionRow(g, c)));
     if (!list.children.length) {
       const li = document.createElement('li');
       li.className = 'note';
@@ -1506,14 +1540,33 @@ function ghRestore(g, c) {
     if (fileKey(meta.github) !== fileKey(g)) return; // unlinked, or another board meanwhile
     g = meta.github;
     if (readOnly()) throw new Error('This board is view-only here: it cannot be restored to an earlier version.');
-    if (!confirm(`Make this board as it was on ${when(c.date)} (“${firstLine(c.message)}”)? Undo takes it back; commit saves it to GitHub.`)) return;
+    if (!confirm(`Make this board as it was on ${when(c.date)} (“${firstLine(c.message)}”)? Undo takes the drawing back; commit saves it to GitHub.`)) return;
     finishEdit();
     const data = await versionData(g, c, true);
     ghStill();
+    // first catch up with the file as it is now, so that the next commit writes the version,
+    // not a merge of it with what was committed there since this board last caught up
+    const head = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    ghStill();
     if (fileKey(meta.github) !== fileKey(g) || readOnly()) return;
+    if (head && head.sha !== g.sha) {
+      await mergeIn(g, head);
+      g.at = Date.now();
+      await saveLink(meta, g);
+    }
     const r = restoreTo(editor.board.all(), data.items);
-    if (!r.remove.length && !r.add.length) { toast('The board is already as in that version.'); return; }
-    editor.board.commit(r.remove, r.add);
+    // its name and paper too
+    const look = data.name !== meta.name || data.background !== renderer.background || data.surface !== surfaceOf();
+    if (!r.remove.length && !r.add.length && !look) { toast('The board is already as in that version.'); return; }
+    if (r.remove.length || r.add.length) editor.board.commit(r.remove, r.add);
+    if (look) {
+      if (data.name !== meta.name) { meta.name = data.name; meta.nameV = replica.tick(); session?.renamed(); }
+      if (data.background !== renderer.background) { renderer.background = data.background; meta.background = data.background; renderer.request(); }
+      if (data.surface !== surfaceOf()) { meta.surface = data.surface; applySurface(); }
+      showMeta();
+      await store.putBoard({ ...meta });
+      updateGitHub();
+    }
     if (data.skipped) toast(`Restored, without ${data.skipped} item(s) of that version that could not be read. Commit to save it.`, 8000);
     else toast(`Restored the version of ${when(c.date)}. Commit to save it to GitHub.`, 6000);
   });
@@ -1971,6 +2024,7 @@ function wireCanvas(canvas) {
     holdAt = null;
     if (e.type === 'pointercancel') editor.pointerCancel();
     else editor.pointerUp(pointerInput(e));
+    if (following) updateFollow(); // the presenter's view, held back during the gesture
     sendAwareness(true);
     updateCursor();
   };
@@ -2060,6 +2114,11 @@ function resize() {
 }
 
 export function start() {
+  store.onNotice((what) => {
+    if (what === 'blocked') toast('This page was updated: close the other tabs of the whiteboard to go on.', 600000);
+    else if (what === 'ready') toast('Updated.');
+    else toast('A newer version of this page is open in another tab: reload this one to go on.', 600000);
+  });
   const canvas = $('board');
   editor = new Editor();
   renderer = new Renderer(canvas, editor);

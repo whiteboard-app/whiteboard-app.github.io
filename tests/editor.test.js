@@ -652,3 +652,26 @@ test('Shift let go while drawing goes back to the stroke as drawn', () => {
   lift(ed, [210, 60], t + 16);
   assert.ok(ed.board.all()[0].pts.length / 3 > 15);
 });
+
+test('a shape made by holding still ends where the pen is, not where the stroke trails it', () => {
+  const ed = setup();
+  // a fast mouse line: ten long steps
+  const path = Array.from({ length: 11 }, (_, i) => [100 + i * 40, 100]);
+  const t = press(ed, path);
+  assert.ok(ed.gesture.pts.at(-3) < 480, 'the stroke trails the pointer');
+  assert.ok(ed.hold(t + 500));
+  lift(ed, [500, 100], t + 520);
+  const [s] = ed.board.all();
+  const xs = s.pts.filter((_, i) => i % 3 === 0);
+  assert.ok(Math.abs(Math.max(...xs) - 500) < 1, `${Math.max(...xs)}`);
+  assert.ok(Math.abs(Math.min(...xs) - 100) < 1, `${Math.min(...xs)}`);
+});
+
+test('Shift back at the start makes no empty line: the stroke stays as drawn', () => {
+  const ed = setup();
+  const t = press(ed, [[300, 300], [340, 300], [300, 300]], { shift: true });
+  lift(ed, [300, 300], t + 16, { shift: true });
+  const [s] = ed.board.all();
+  const xs = s.pts.filter((_, i) => i % 3 === 0);
+  assert.ok(Math.max(...xs) - Math.min(...xs) > 1, 'something is drawn');
+});

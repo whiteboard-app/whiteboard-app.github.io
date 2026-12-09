@@ -179,6 +179,15 @@ test('a square drawn quickly, with few points, is still a rectangle', () => {
   assert.equal(s?.kind, 'rect');
 });
 
+test('a trapezoid or a parallelogram is not made a rectangle', () => {
+  for (let seed = 1; seed <= 4; seed++) {
+    const trap = recognize(hand(around([[50, 0], [150, 0], [200, 120], [0, 120]]), { seed }));
+    assert.notEqual(trap?.kind, 'rect', `trapezoid, seed ${seed}`);
+    const lean = recognize(hand(around([[0, 0], [200, 0], [260, 150], [60, 150]]), { seed }));
+    assert.notEqual(lean?.kind, 'rect', `parallelogram, seed ${seed}`);
+  }
+});
+
 test('a hand-drawn circle becomes a circle, an ellipse an ellipse', () => {
   for (let seed = 1; seed <= 5; seed++) {
     const s = recognize(hand(ellipse(500, 300, 120, 115, 0, { from: seed }), { seed, wobble: 3 }));

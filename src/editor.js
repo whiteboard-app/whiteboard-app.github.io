@@ -312,7 +312,14 @@ export class Editor {
     const z = this.camera.zoom;
     const box = pointsBBox(g.pts, 3);
     if (!box || Math.max(box[2] - box[0], box[3] - box[1]) * z < SHAPE_MIN_PX) return false;
-    const shape = recognize(g.pts);
+    // the stroke trails the pointer (#addPoint): the shape ends where the pen is
+    const pts = g.pts.slice();
+    if (this.pointer) {
+      const [x, y] = this.pointer, n = pts.length;
+      if (n > 3 && Math.hypot(x - pts[n - 3], y - pts[n - 2]) < MIN_STEP_PX / z) { pts[n - 3] = r2(x); pts[n - 2] = r2(y); }
+      else pts.push(r2(x), r2(y), pts[n - 1]);
+    }
+    const shape = recognize(pts);
     if (!shape) return false;
     g.shape = shapePoints(shape, this.#meanPressure(g.pts), SHAPE_STEP_PX / z);
     this.emit('live');
@@ -336,7 +343,9 @@ export class Editor {
       // from where the stroke began to where the pen is, in 15° steps
       const a = [g.pts[0], g.pts[1]];
       const b = straightEnd(a, cam.toWorld(this.camera, e.x, e.y));
-      g.shape = shapePoints({ kind: 'line', a, b }, this.#meanPressure(g.pts), SHAPE_STEP_PX / this.camera.zoom);
+      // back at the start: no line (it would be drawn as nothing), the stroke as drawn
+      const long = Math.hypot(b[0] - a[0], b[1] - a[1]) * this.camera.zoom >= MIN_STEP_PX;
+      g.shape = long ? shapePoints({ kind: 'line', a, b }, this.#meanPressure(g.pts), SHAPE_STEP_PX / this.camera.zoom) : null;
       g.shift = true;
     } else if (g.shift) {
       // Shift let go: back to the stroke as drawn

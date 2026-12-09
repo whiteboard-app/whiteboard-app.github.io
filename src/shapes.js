@@ -28,6 +28,7 @@ const FIT_MAX = 0.12; // … and never farther than this
 const ELLIPSE_ERR = 0.065; // an ellipse keeps this close on average (of its mean radius)
 const ELLIPSE_MAX = 0.18; // … and never farther than this
 const LEVEL_DEG = 5; // lines and rectangles this close to level (or 45° for lines) are made so
+const SQUARE_DEG = 15; // a four-sided loop is a rectangle when its sides are this close to square
 const ROUND = 0.9; // an ellipse whose axes are this close is made a circle
 const ARROW_DEG = 28; // the angle of an arrow's head to its shaft
 
@@ -320,7 +321,12 @@ function fitPolygon(p, diag) {
     if (cs.some((c) => !c)) return null;
     return polygonFit({ kind: /** @type {'triangle'} */ ('triangle'), corners: cs }, p, diag);
   }
-  // four sides: a rectangle, turned as its sides are on average
+  // four sides: a rectangle, if opposite sides are about parallel (not a trapezoid, nor a
+  // kite), the corners about square and every side about along an axis; turned as its sides
+  // are on average
+  const apart = (a, b) => { const d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
+  if (apart(sides[0].angle, sides[2].angle) > SQUARE_DEG * deg || apart(sides[1].angle, sides[3].angle) > SQUARE_DEG * deg) return null;
+  if (Math.abs(apart(sides[0].angle, sides[1].angle) - Math.PI / 2) > SQUARE_DEG * deg) return null; // nor leaning
   let sx = 0, sy = 0;
   for (const sd of sides) {
     const w = sd.part.length;
@@ -332,8 +338,8 @@ function fitPolygon(p, diag) {
   for (const sd of sides) {
     // the angle between the side and the rectangle's first axis
     const d = Math.abs(Math.cos(sd.angle - rot));
-    if (d > Math.cos(25 * deg)) down.push(sd.c[0] * -S + sd.c[1] * C); // runs along u: fixes v
-    else if (d < Math.sin(25 * deg)) across.push(sd.c[0] * C + sd.c[1] * S); // runs along v: fixes u
+    if (d > Math.cos(SQUARE_DEG * deg)) down.push(sd.c[0] * -S + sd.c[1] * C); // runs along u: fixes v
+    else if (d < Math.sin(SQUARE_DEG * deg)) across.push(sd.c[0] * C + sd.c[1] * S); // runs along v: fixes u
     else return null; // not square
   }
   if (across.length !== 2 || down.length !== 2) return null;

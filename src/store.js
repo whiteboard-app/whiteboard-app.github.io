@@ -23,8 +23,17 @@ const VERSION = 3; // 3: `thumbs` added
  */
 
 let dbPromise = null;
+let notice = (/** @type {'blocked' | 'ready' | 'newer'} */ what) => {};
+/**
+ * Tell `fn` when the store waits for other tabs ('blocked': an older page, open elsewhere,
+ * holds it while this one changes its stores; 'ready' once they are closed), and when a newer
+ * page in another tab took it over ('newer': this one should be reloaded).
+ */
+export function onNotice(fn) { notice = fn; }
+
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
+    let blocked = false;
     const req = indexedDB.open(DB, VERSION);
     req.onupgradeneeded = () => {
       const d = req.result;
@@ -35,12 +44,14 @@ function db() {
     };
     req.onsuccess = () => {
       // a newer version of the page, in another tab, wants to change the stores: let it
-      req.result.onversionchange = () => { req.result.close(); dbPromise = null; };
+      req.result.onversionchange = () => { req.result.close(); dbPromise = null; notice('newer'); };
       resolve(req.result);
+      if (blocked) notice('ready');
     };
     req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error('The board store is blocked by another tab of this page.'));
-  });
+    // an older page in another tab holds the store: onsuccess comes once it is closed
+    req.onblocked = () => { blocked = true; notice('blocked'); };
+  }).catch((err) => { dbPromise = null; throw err; }); // the next call tries again
   return dbPromise;
 }
 
@@ -133,7 +144,23 @@ export async function putThumb(thumb) {
   return done(tx);
 }
 
-/** Every board's picture, by board id. @returns {Promise<Map<string, {id: string, blob: Blob, find: string, at: number}>>} */
+/**
+ * Keep the text a board is found by, for a board that has no picture yet (from before
+ * pictures were kept): the picture is made when the board is opened.
+ */
+export async function putFindText(id, find) {
+  const tx = (await db()).transaction(['boards', 'thumbs'], 'readwrite');
+  const thumbs = tx.objectStore('thumbs');
+  const req = tx.objectStore('boards').getKey(id);
+  req.onsuccess = () => {
+    if (req.result === undefined) return;
+    const had = thumbs.getKey(id);
+    had.onsuccess = () => { if (had.result === undefined) thumbs.put({ id, blob: null, find, at: 0 }); };
+  };
+  return done(tx);
+}
+
+/** Every board's picture (blob null: none yet), by board id. @returns {Promise<Map<string, {id: string, blob: Blob|null, find: string, at: number}>>} */
 export async function listThumbs() {
   const tx = (await db()).transaction('thumbs');
   return new Map((await result(tx.objectStore('thumbs').getAll())).map((t) => [t.id, t]));
@@ -142,7 +169,7 @@ export async function listThumbs() {
 /** Whether board `id` has a picture yet. */
 export async function hasThumb(id) {
   const tx = (await db()).transaction('thumbs');
-  return (await result(tx.objectStore('thumbs').getKey(id))) !== undefined;
+  return (await result(tx.objectStore('thumbs').get(id)))?.blob instanceof Blob;
 }
 
 /** Keep a picture. @param {{id: string, blob: Blob}} asset */

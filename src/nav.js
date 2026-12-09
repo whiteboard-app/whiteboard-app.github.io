@@ -59,7 +59,9 @@ export function shareHash(id, share, edit) {
 
 /** The name of a file of a board's selection only: the board's, marked as a part of it. */
 export function selectionName(name) {
-  return `${String(name).trim() || 'whiteboard'} (selection)`;
+  // short enough that fileName does not cut the mark off
+  const base = String(name).trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, '').trim();
+  return `${base || 'whiteboard'} (selection)`;
 }
 
 /** A file name for a board: its name, without what file systems refuse, and .svg (or `ext`). */
