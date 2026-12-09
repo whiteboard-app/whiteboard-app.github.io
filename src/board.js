@@ -300,8 +300,9 @@ export class Board {
       const kept = { ...rest, before: op.before.filter(keep), after: op.after.filter(keep) };
       if (!kept.before.length && !kept.after.length) continue;
       if ((kept.before.length < op.before.length || kept.after.length < op.after.length) && !whole(op)) continue;
-      this.#apply(back ? kept.after : kept.before, back ? kept.before : kept.after);
+      // on the other stack first: those told of the change see what can be undone and redone
       to.push(kept);
+      this.#apply(back ? kept.after : kept.before, back ? kept.before : kept.after);
       return true;
     }
     return false;

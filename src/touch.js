@@ -12,12 +12,14 @@
 
 /** a second finger this soon after the first takes back what the first began… */
 export const TAKE_BACK_MS = 250;
-/** …and so it does while the first has moved less than this (px) */
+/** …and so it does while the first has travelled less than this (px), in all */
 export const TAKE_BACK_PX = 10;
 /** a tap: every finger down and up within this (ms)… */
 export const TAP_MS = 300;
 /** …and none moved further than this (px) */
 export const TAP_PX = 12;
+/** after the pen is lifted, fingers landing this soon (ms) are the hand that holds it: not heard */
+export const PALM_MS = 500;
 
 /**
  * @typedef {{id: number, type: string, x: number, y: number, time: number}} Pointer
@@ -36,11 +38,14 @@ export class Touches {
     this.penSeen = false;
     /** a pen is down: fingers are not heard */
     this.penDown = false;
+    /** when the pen was last lifted (fingers landing soon after are the hand) */
+    this.penUpAt = -Infinity;
     /** the pointer whose gesture the editor follows, or null */
     this.owner = null;
     /** the editor took no gesture from the finger that has it (a click of the text tool) */
     this.released = false;
-    /** @type {Map<number, {x: number, y: number, x0: number, y0: number, t0: number, ignored: boolean}>} */
+    /** `path`: how far the finger has travelled */
+    /** @type {Map<number, {x: number, y: number, x0: number, y0: number, t0: number, path: number, ignored: boolean}>} */
     this.fingers = new Map();
     /** 'idle', 'draw' (a finger is the editor's), 'pan' (one finger pans), 'pinch', or 'rest' (what is left of a pinch) */
     this.mode = 'idle';
@@ -67,7 +72,8 @@ export class Touches {
   /** @param {Pointer} p @returns {Action[]} */
   down(p) {
     if (p.type !== 'touch') return this.#otherDown(p);
-    const f = { x: p.x, y: p.y, x0: p.x, y0: p.y, t0: p.time, ignored: this.penDown };
+    const palm = this.penDown || (this.penSeen && p.time - this.penUpAt < PALM_MS);
+    const f = { x: p.x, y: p.y, x0: p.x, y0: p.y, t0: p.time, path: 0, ignored: palm };
     this.fingers.set(p.id, f);
     if (f.ignored) return [];
     const active = this.#active();
@@ -85,9 +91,10 @@ export class Touches {
     const out = [];
     if (this.mode === 'draw') {
       // the first finger meant the pinch, not a stroke: take it back while it is young or
-      // has hardly moved, as if it never was; else it was meant, and is kept
+      // has hardly moved (in all: a circle back to where it began has moved), as if it never
+      // was; else it was meant, and is kept
       const first = this.fingers.get(this.owner);
-      const young = p.time - first.t0 <= TAKE_BACK_MS || Math.hypot(first.x - first.x0, first.y - first.y0) <= TAKE_BACK_PX;
+      const young = p.time - first.t0 <= TAKE_BACK_MS || first.path <= TAKE_BACK_PX;
       if (young) out.push({ type: 'abort' });
       else {
         if (!this.released) out.push({ type: 'up', id: this.owner, at: { id: this.owner, type: 'touch', x: first.x, y: first.y, time: p.time } });
@@ -111,6 +118,7 @@ export class Touches {
     if (!f || f.ignored) return [];
     const dx = p.x - f.x, dy = p.y - f.y;
     f.x = p.x; f.y = p.y;
+    f.path += Math.hypot(dx, dy);
     if (this.tap && Math.hypot(f.x - f.x0, f.y - f.y0) > TAP_PX) this.tap.ok = false;
     if (this.mode === 'draw' && this.owner === p.id) return this.released ? [] : [{ type: 'move', id: p.id }];
     if (this.mode === 'pan') return dx || dy ? this.#view({ type: 'view', dx, dy, x: p.x, y: p.y, f: 1 }, p.time) : [];
@@ -209,7 +217,7 @@ export class Touches {
   }
 
   #otherUp(p, cancel) {
-    if (p.type === 'pen') this.penDown = false;
+    if (p.type === 'pen') { this.penDown = false; this.penUpAt = p.time; }
     if (this.owner !== p.id) return [];
     this.owner = null;
     return [{ type: cancel ? 'cancel' : 'up', id: p.id }];
