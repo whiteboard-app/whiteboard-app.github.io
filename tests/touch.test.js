@@ -1,0 +1,230 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Touches, TAKE_BACK_MS, TAP_MS } from '../src/touch.js';
+import { Editor } from '../src/editor.js';
+import { Board, makeStroke } from '../src/board.js';
+import * as cam from '../src/camera.js';
+
+const finger = (id, x, y, time) => ({ id, type: 'touch', x, y, time });
+const kinds = (actions) => actions.map((a) => a.type);
+
+test('one finger goes to the editor, like the mouse', () => {
+  const t = new Touches();
+  assert.deepEqual(kinds(t.down(finger(1, 10, 10, 0))), ['down']);
+  assert.deepEqual(kinds(t.move(finger(1, 50, 10, 20))), ['move']);
+  assert.deepEqual(kinds(t.up(finger(1, 50, 10, 40))), ['up']);
+  assert.equal(t.touching, false);
+});
+
+test('a second finger soon after the first takes its gesture back, and the two pinch', () => {
+  const t = new Touches();
+  t.down(finger(1, 100, 100, 0));
+  t.move(finger(1, 140, 100, 50)); // moved, but young
+  assert.deepEqual(kinds(t.down(finger(2, 300, 100, 100))), ['abort']);
+  // apart, to twice the distance (160 → 320), about the middle (300, 100): zoom ×2 about it
+  const [v] = t.move(finger(2, 460, 100, 150));
+  assert.equal(v.type, 'view');
+  assert.equal(v.f, 2);
+  assert.deepEqual([v.x, v.y, v.dx], [300, 100, 80]);
+  // both move right: in all, a pan with no zoom
+  const [a] = t.move(finger(1, 160, 100, 200));
+  const [b] = t.move(finger(2, 480, 100, 210));
+  assert.equal(a.dx + b.dx, 20);
+  assert.ok(Math.abs(a.f * b.f - 1) < 1e-12);
+  // lifting one does not give the other to the editor
+  assert.deepEqual(t.up(finger(1, 160, 100, 300)), []);
+  assert.deepEqual(t.move(finger(2, 520, 100, 320)), []);
+  assert.deepEqual(t.up(finger(2, 520, 100, 340)), []);
+  // and the next finger draws again
+  assert.deepEqual(kinds(t.down(finger(3, 0, 0, 1000))), ['down']);
+});
+
+test('a finger that has hardly moved is taken back however long it waited', () => {
+  const t = new Touches();
+  t.down(finger(1, 100, 100, 0));
+  t.move(finger(1, 103, 100, 500));
+  assert.deepEqual(kinds(t.down(finger(2, 300, 100, 1000))), ['abort']);
+});
+
+test('a stroke well under way is kept, ended where the finger is, and then the pinch takes over', () => {
+  const t = new Touches();
+  t.down(finger(1, 100, 100, 0));
+  t.move(finger(1, 200, 100, TAKE_BACK_MS));
+  const [up] = t.down(finger(2, 300, 300, TAKE_BACK_MS + 50));
+  assert.equal(up.type, 'up');
+  assert.equal(up.id, 1);
+  assert.deepEqual([up.at.x, up.at.y], [200, 100]);
+  assert.equal(t.mode, 'pinch');
+  // a quick lift is no tap then: what was kept is not undone
+  assert.deepEqual(t.up(finger(1, 200, 100, TAKE_BACK_MS + 60)), []);
+  assert.deepEqual(t.up(finger(2, 300, 300, TAKE_BACK_MS + 70)), []);
+});
+
+test('a quick tap of two fingers is undo, of three redo; a slow or moving one is not', () => {
+  const tap = (n, ms, move = 0) => {
+    const t = new Touches();
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(...t.down(finger(i, 100 * i, 0, i * 10)));
+    if (move) out.push(...t.move(finger(0, move, 0, 50)));
+    for (let i = 0; i < n; i++) out.push(...t.up(finger(i, i ? 100 * i : move, 0, ms)));
+    return kinds(out).filter((k) => k !== 'view');
+  };
+  assert.deepEqual(tap(2, 150), ['down', 'abort', 'undo']);
+  assert.deepEqual(tap(3, 150), ['down', 'abort', 'redo']);
+  assert.deepEqual(tap(2, TAP_MS + 50), ['down', 'abort']);
+  assert.deepEqual(tap(2, 150, 40), ['down', 'abort']);
+  assert.deepEqual(tap(1, 100), ['down', 'up']);
+});
+
+test('a third finger keeps the pinch; lifting one of three pinches on with the other two', () => {
+  const t = new Touches();
+  t.down(finger(1, 0, 0, 0));
+  t.down(finger(2, 100, 0, 10));
+  t.down(finger(3, 200, 0, 20));
+  assert.deepEqual(t.move(finger(3, 300, 0, 400)), []); // not one of the pair
+  t.up(finger(1, 0, 0, 500));
+  assert.deepEqual(t.pinch.ids, [2, 3]);
+  const [v] = t.move(finger(3, 500, 0, 600));
+  assert.equal(v.f, 2);
+});
+
+test('after a pen, one finger pans and the pen takes back what a finger began', () => {
+  const t = new Touches();
+  t.down(finger(1, 0, 0, 0)); // the hand, before the pen
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 5, y: 5, time: 10 })), ['abort', 'down']);
+  // while the pen is down, fingers are not heard
+  assert.deepEqual(t.move(finger(1, 50, 0, 20)), []);
+  assert.deepEqual(t.down(finger(2, 0, 0, 30)), []);
+  assert.deepEqual(kinds(t.up({ id: 9, type: 'pen', x: 5, y: 5, time: 40 })), ['up']);
+  t.up(finger(1, 50, 0, 50));
+  t.up(finger(2, 0, 0, 60));
+  // now one finger pans
+  assert.deepEqual(t.down(finger(3, 100, 100, 100)), []);
+  const [v] = t.move(finger(3, 130, 90, 120));
+  assert.deepEqual([v.type, v.dx, v.dy, v.f], ['view', 30, -10, 1]);
+  assert.deepEqual(t.up(finger(3, 130, 90, 130)), []);
+  // and two still pinch
+  t.down(finger(4, 0, 0, 1000));
+  t.down(finger(5, 100, 0, 1010));
+  assert.equal(t.move(finger(5, 200, 0, 1100))[0].f, 2);
+});
+
+test('the mouse is not taken over by fingers, nor fingers by the mouse', () => {
+  const t = new Touches();
+  assert.deepEqual(kinds(t.down({ id: 1, type: 'mouse', x: 0, y: 0, time: 0 })), ['down']);
+  assert.deepEqual(t.down(finger(2, 0, 0, 10)), []);
+  assert.deepEqual(kinds(t.up({ id: 1, type: 'mouse', x: 0, y: 0, time: 20 })), ['up']);
+  t.up(finger(2, 0, 0, 30));
+  t.down(finger(3, 0, 0, 40));
+  assert.deepEqual(t.down({ id: 1, type: 'mouse', x: 0, y: 0, time: 50 }), []);
+  assert.deepEqual(t.move({ id: 1, type: 'mouse', x: 5, y: 0, time: 60 }), []);
+});
+
+test('a finger the editor took no gesture from has nothing to finish, but is still taken back', () => {
+  const t = new Touches();
+  t.down(finger(1, 0, 0, 0));
+  t.release(1);
+  assert.deepEqual(t.move(finger(1, 5, 0, 10)), []);
+  assert.deepEqual(kinds(t.down(finger(2, 100, 0, 20))), ['abort']);
+});
+
+// ---- the editor's side: a gesture taken back ----
+
+function setup(items = []) {
+  const ed = new Editor(new Board(items));
+  ed.setViewport(1000, 800);
+  ed.setCamera({ x: 0, y: 0, zoom: 1 });
+  return ed;
+}
+const at = (x, y, time = 0) => ({ x, y, pressure: 0.5, pointerType: 'touch', button: 0, buttons: 1, time });
+const pen = (x, y) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z: 1 });
+
+test('a stroke taken back is not kept, and leaves no undo step', () => {
+  const ed = setup([pen(500, 500)]);
+  ed.board.commit([], [pen(600, 600)]);
+  ed.pointerDown(at(10, 10));
+  ed.pointerMove(at(60, 10, 16));
+  ed.abort();
+  assert.equal(ed.gesture, null);
+  assert.equal(ed.board.size, 2);
+  assert.equal(ed.board.undoStack.length, 1);
+  assert.equal(ed.live().stroke, null);
+});
+
+test('what an eraser drag took is put back, with no trace in the history; a tap-undo then undoes what came before', () => {
+  const a = pen(10, 10), b = pen(10, 50);
+  const ed = setup([a, b]);
+  const c = pen(300, 300);
+  ed.board.commit([], [c]);
+  ed.setTool('eraser');
+  ed.pointerDown(at(15, 10));
+  ed.pointerMove(at(15, 50, 16));
+  assert.equal(ed.board.size, 1);
+  ed.abort();
+  assert.equal(ed.board.size, 3);
+  assert.ok(ed.board.has(a.id) && ed.board.has(b.id));
+  assert.equal(ed.board.canRedo, false);
+  ed.undo();
+  assert.equal(ed.board.has(c.id), false);
+  assert.equal(ed.board.size, 2);
+  assert.equal(ed.board.canUndo, false);
+});
+
+test('a partial eraser drag taken back leaves the stroke whole', () => {
+  const a = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 0, 0.5, 200, 0, 0.5], z: 1 });
+  const ed = setup([a]);
+  ed.setTool('eraser');
+  ed.setEraser({ mode: 'partial' });
+  ed.pointerDown(at(100, -20));
+  ed.pointerMove(at(100, 20, 16));
+  assert.notEqual(ed.board.get(a.id), a);
+  ed.abort();
+  assert.deepEqual(ed.board.all(), [a]);
+  assert.equal(ed.board.canUndo, false);
+});
+
+test('a move taken back moves nothing, and the selection is as it was', () => {
+  const a = pen(100, 100);
+  const ed = setup([a]);
+  ed.setTool('lasso');
+  ed.setSelection([a.id]);
+  ed.pointerDown(at(105, 100));
+  ed.pointerMove(at(205, 100, 16));
+  ed.abort();
+  assert.equal(ed.board.get(a.id), a);
+  assert.equal(ed.hidden.size, 0);
+  assert.deepEqual([...ed.selection], [a.id]);
+  assert.equal(ed.board.canUndo, false);
+});
+
+test('a lasso taken back selects nothing new and gives back the old selection', () => {
+  const a = pen(100, 100), b = pen(400, 400);
+  const ed = setup([a, b]);
+  ed.setTool('lasso');
+  ed.setSelection([b.id]);
+  ed.pointerDown(at(50, 50));
+  for (const [x, y] of [[200, 50], [200, 200], [50, 200]]) ed.pointerMove(at(x, y, 16));
+  ed.abort();
+  assert.deepEqual([...ed.selection], [b.id]);
+  assert.equal(ed.live().lasso, null);
+});
+
+test('a laser trail taken back is gone at once', () => {
+  const ed = setup();
+  ed.setTool('laser');
+  ed.pointerDown(at(10, 10));
+  ed.pointerMove(at(60, 10, 16));
+  ed.abort();
+  assert.deepEqual(ed.lasers, []);
+});
+
+test('fingers move the view within the zoom limits, keeping the point between them in place', () => {
+  const ed = setup();
+  ed.moveView(10, 0, 500, 400, 2);
+  // the world point under (490, 400) before is under the fingers' middle (500, 400) after
+  assert.deepEqual(ed.camera, { x: 240, y: 200, zoom: 2 });
+  ed.moveView(0, 0, 500, 400, 1e6);
+  assert.equal(ed.camera.zoom, cam.MAX_ZOOM);
+  ed.moveView(0, 0, 500, 400, 1e-9);
+  assert.equal(ed.camera.zoom, cam.MIN_ZOOM);
+});

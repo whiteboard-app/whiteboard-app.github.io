@@ -61,6 +61,8 @@ export class Editor {
     this.spacePan = false;
     /** @type {any} */
     this.gesture = null;
+    /** @type {string[]} what was selected when the gesture began (see `abort`) */
+    this.selectedBefore = [];
     /** where the pointer is, in world coordinates (for the eraser's ring) */
     this.pointer = null;
     /** laser trails: world points [x, y, …] and when they ended (null while drawn) */
@@ -139,6 +141,8 @@ export class Editor {
     if (this.gesture) return;
     const [wx, wy] = cam.toWorld(this.camera, e.x, e.y);
     this.pointer = [wx, wy];
+    // what was selected before: a gesture taken back gives it back
+    this.selectedBefore = [...this.selection];
     const button = e.button ?? 0;
     if (button === 1 || this.tool === 'pan' || this.spacePan) {
       this.gesture = { kind: 'pan', last: [e.x, e.y] };
@@ -286,6 +290,25 @@ export class Editor {
 
   /** The gesture was taken away (the window lost the pointer): keep what was drawn. */
   pointerCancel() { this.pointerUp(null); }
+
+  /**
+   * Take back the gesture under way as if it never was (a finger that began it was the start
+   * of a pinch): a stroke is not kept, what an eraser drag took is put back without a trace in
+   * the history, a move, resize or turn is not made, a lasso is dropped, a laser trail goes,
+   * and what was selected before is selected again.
+   */
+  abort() {
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    if (g.kind === 'erase') this.board.takeBack(g.group);
+    else if (g.kind === 'laser') this.lasers = this.lasers.filter((t) => t !== g.trail);
+    if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate') this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
+    const before = (this.selectedBefore ?? []).filter((id) => this.board.has(id));
+    if (before.length !== this.selection.size || before.some((id) => !this.selection.has(id))) this.selection = new Set(before);
+    this.emit('selection');
+    this.emit('live');
+  }
 
   // ---- shapes -------------------------------------------------------------------
 
@@ -710,6 +733,9 @@ export class Editor {
     }
     this.emit('view');
   }
+
+  /** Fingers moved the view: pan by (dx, dy) screen pixels, then zoom by `factor` about (x, y). */
+  moveView(dx, dy, x, y, factor = 1) { this.setCamera(cam.zoomAt(cam.panBy(this.camera, dx, dy), x, y, factor)); }
 
   zoomAround(x, y, factor) { this.setCamera(cam.zoomAt(this.camera, x, y, factor)); }
   zoomBy(factor) { this.setCamera(cam.zoomAt(this.camera, this.width / 2, this.height / 2, factor)); }
