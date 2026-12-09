@@ -46,6 +46,12 @@ no installation, no account; your boards stay in your browser.
   backward (`Ctrl+Shift+]`, `Ctrl+]`, `Ctrl+[`, `Ctrl+Shift+[`). Things stack in the order
   they were made, except that highlighter always goes under writing. Pasting text
   from elsewhere makes a text box of it.
+- **Insert space** (`I`): press where the space should go and drag down; everything wholly
+  below that line (strokes, text, pictures alike) moves down with the pointer, and the space
+  it leaves is shaded. Drag up instead to close a gap (what is closed is struck through in
+  red): what moves may end up over what is above, as you leave it. A drag that starts
+  sideways does the same right of an upright line. What the line goes through stays where it
+  is. Letting go is one step, undone with `Ctrl+Z`.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.
   `Ctrl+=` / `Ctrl+−` zoom, `Ctrl+0` is 100 %, `Shift+1` (*fit*) shows the whole board, or

@@ -1,8 +1,8 @@
 // The editor: tools, gestures, the selection and the camera, on top of a Board.
 //
 // It is told about the pointer in screen (CSS pixel) coordinates and turns that into strokes,
-// erasing, lasso selections, moves, resizes and turns, text boxes to edit, the laser pointer and
-// panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
+// erasing, lasso selections, moves, resizes and turns, text boxes to edit, space put in or
+// taken out, the laser pointer and panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
 // textlayer.js draw what `live()` describes, and they all listen to it.
 //
 // Pure, tested headless.
@@ -15,7 +15,7 @@ import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
 export const SIZES = { pen: [1.2, 2.5, 5], highlighter: [10, 18, 32], text: [16, 24, 40], eraser: [6, 12, 24] };
-export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'text', 'laser', 'pan'];
+export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'text', 'space', 'laser', 'pan'];
 
 const MIN_STEP_PX = 0.75; // closer points than this (on screen) are not kept
 const STREAMLINE = 0.55; // how far a new point moves the stroke toward the pointer
@@ -204,6 +204,9 @@ export class Editor {
       }
       this.emit('edit', { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
       return;
+    } else if (tool === 'space') {
+      // which way is not known yet: the first few pixels of the drag tell (pointerMove)
+      this.gesture = { kind: 'space', start: [wx, wy], at: [e.x, e.y], axis: null, d: 0, ids: null };
     } else if (tool === 'laser') {
       this.gesture = { kind: 'laser', trail: { pts: [wx, wy], end: null } };
       this.lasers.push(this.gesture.trail);
@@ -235,6 +238,7 @@ export class Editor {
         this.emit('selection');
         break;
       case 'move': g.dx = wx - g.start[0]; g.dy = wy - g.start[1]; break;
+      case 'space': this.#space(g, e, wx, wy); break;
       case 'scale': {
         const [ax, ay] = g.anchor, [cx, cy] = g.corner;
         const diag = (cx - ax) + (cy - ay);
@@ -282,6 +286,12 @@ export class Editor {
       if (f !== 1 || tx || ty || rot) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty, rot)));
       if (g.only) this.selection = new Set();
       this.emit('selection');
+    } else if (g.kind === 'space') {
+      this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
+      const d = r2(g.d);
+      // what is there now (a peer may have changed it meanwhile), all as one step
+      const items = g.ids && d ? [...g.ids].map((id) => this.board.get(id)).filter(Boolean) : [];
+      if (items.length) this.board.commit(items, items.map((it) => (g.axis === 'x' ? translate(it, d, 0) : translate(it, 0, d))));
     } else if (g.kind === 'laser') {
       g.trail.end = e?.time ?? 0;
     }
@@ -303,11 +313,32 @@ export class Editor {
     this.gesture = null;
     if (g.kind === 'erase') this.board.takeBack(g.group);
     else if (g.kind === 'laser') this.lasers = this.lasers.filter((t) => t !== g.trail);
-    if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate') this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
+    if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate' || g.kind === 'space') this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
     const before = (this.selectedBefore ?? []).filter((id) => this.board.has(id));
     if (before.length !== this.selection.size || before.some((id) => !this.selection.has(id))) this.selection = new Set(before);
     this.emit('selection');
     this.emit('live');
+  }
+
+  // ---- space ------------------------------------------------------------------
+
+  /**
+   * Inserting or removing space: the first few pixels of the drag choose the way (mostly down
+   * or up: a level line where it was pressed, and what lies wholly below it moves; mostly
+   * sideways: an upright line, and what lies wholly right of it moves). What the line crosses
+   * stays. From then on the drag only goes that way.
+   */
+  #space(g, e, wx, wy) {
+    if (!g.axis) {
+      const dx = e.x - g.at[0], dy = e.y - g.at[1];
+      if (Math.hypot(dx, dy) < DRAG_PX) return;
+      g.axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
+      const k = g.axis === 'x' ? 0 : 1;
+      g.ids = new Set(this.board.beyond(g.axis, g.start[k]).map((it) => it.id));
+      // drawn live while they move, not from the board's tiles
+      this.#setHidden(new Set([...this.hidden, ...g.ids]));
+    }
+    g.d = g.axis === 'x' ? wx - g.start[0] : wy - g.start[1];
   }
 
   // ---- shapes -------------------------------------------------------------------
@@ -498,11 +529,20 @@ export class Editor {
     const g = this.gesture;
     const z = this.camera.zoom;
     const out = {
-      stroke: null, lasso: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
+      stroke: null, lasso: null, space: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
       lasers: this.lasers, panning: g?.kind === 'pan',
     };
     if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.shape ?? g.pts };
     if (g?.kind === 'lasso') out.lasso = g.pts;
+    if (g?.kind === 'space' && g.axis) {
+      // the line (x or y = at) and how far what is beyond it has moved
+      const d = r2(g.d), [tx, ty] = g.axis === 'x' ? [d, 0] : [0, d];
+      out.space = { axis: g.axis, at: g.axis === 'x' ? g.start[0] : g.start[1], d };
+      // only what is in sight: found through the index, in the view moved back by the drag
+      const v = cam.viewRect(this.camera, this.width, this.height);
+      const items = this.board.query([v[0] - tx, v[1] - ty, v[2] - tx, v[3] - ty]).filter((it) => g.ids.has(it.id));
+      out.moving = { items, f: 1, tx, ty, rot: 0 };
+    }
     const box = this.selectionBox();
     if (box) {
       const transforming = g?.kind === 'move' || g?.kind === 'scale' || g?.kind === 'rotate';

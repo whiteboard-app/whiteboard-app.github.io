@@ -675,3 +675,87 @@ test('Shift back at the start makes no empty line: the stroke stays as drawn', (
   const xs = s.pts.filter((_, i) => i % 3 === 0);
   assert.ok(Math.max(...xs) - Math.min(...xs) > 1, 'something is drawn');
 });
+
+test('insert space: a drag down moves what lies wholly below the line, as one step', () => {
+  const above = pen(10, 50), crossed = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [10, 90, 0.5, 10, 120, 0.5], z: 2 });
+  const below = pen(300, 200), mark = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [10, 400, 0.5, 90, 400, 0.5], z: 3 });
+  const text = makeText({ x: 500, y: 150, text: 'hi', size: 24, color: '#000000', w: 30, h: 30, z: 4 });
+  const pic = makeImage({ x: 600, y: 300, w: 40, h: 40, asset: 'a'.repeat(64), z: 5 });
+  const ed = setup([above, crossed, below, mark, text, pic]);
+  ed.setTool('space');
+  const steps = ed.board.undoStack.length;
+  drag(ed, line(400, 100, 402, 160));
+  assert.equal(ed.board.undoStack.length, steps + 1, 'one step');
+  assert.deepEqual(ed.board.get(above.id).pts, above.pts, 'above the line: stays');
+  assert.deepEqual(ed.board.get(crossed.id).pts, crossed.pts, 'crossed by the line: stays');
+  assert.deepEqual(ed.board.get(below.id).pts.slice(0, 2), [300, 260]);
+  assert.deepEqual(ed.board.get(mark.id).pts.slice(0, 2), [10, 460]);
+  assert.deepEqual([ed.board.get(text.id).x, ed.board.get(text.id).y], [500, 210]);
+  assert.deepEqual([ed.board.get(pic.id).x, ed.board.get(pic.id).y], [600, 360]);
+  assert.equal(ed.hidden.size, 0);
+  ed.undo();
+  assert.deepEqual(ed.board.get(below.id).pts, below.pts);
+  assert.equal(ed.board.get(text.id).y, 150);
+});
+
+test('remove space: a drag up moves them up; sideways, what is right of the line moves', () => {
+  const left = pen(10, 300), right = pen(300, 10);
+  const ed = setup([left, right]);
+  ed.setTool('space');
+  drag(ed, line(200, 200, 201, 150));
+  assert.deepEqual(ed.board.get(right.id).pts.slice(0, 2), [300, 10], 'above: stays');
+  assert.deepEqual(ed.board.get(left.id).pts.slice(0, 2), [10, 250], 'below: up by 50');
+  ed.undo();
+  // mostly sideways: an upright line, and the drag goes only sideways
+  drag(ed, line(200, 200, 280, 220));
+  assert.deepEqual(ed.board.get(right.id).pts.slice(0, 2), [380, 10]);
+  assert.deepEqual(ed.board.get(left.id).pts.slice(0, 2), [10, 300]);
+  // leftwards closes the gap
+  drag(ed, line(200, 200, 150, 195));
+  assert.deepEqual(ed.board.get(right.id).pts.slice(0, 2), [330, 10]);
+});
+
+test('insert space: the first pixels choose the way; a click does nothing', () => {
+  const a = pen(300, 300);
+  const ed = setup([a]);
+  ed.setTool('space');
+  const steps = ed.board.undoStack.length;
+  drag(ed, [[100, 100], [101, 101], [100, 100]]);
+  assert.equal(ed.board.undoStack.length, steps, 'a click: no step');
+  // down first, then far sideways: still a level line, moved only down
+  ed.pointerDown({ x: 100, y: 100, button: 0 });
+  assert.equal(ed.live().space, null, 'no line before the way is known');
+  ed.pointerMove({ x: 101, y: 106 });
+  ed.pointerMove({ x: 400, y: 130 });
+  const live = ed.live();
+  assert.deepEqual(live.space, { axis: 'y', at: 100, d: 30 });
+  assert.deepEqual([live.moving.tx, live.moving.ty], [0, 30]);
+  assert.deepEqual(live.moving.items.map((it) => it.id), [a.id]);
+  assert.ok(ed.hidden.has(a.id), 'drawn live, not from the tiles');
+  // back where it began: nothing to do
+  ed.pointerUp({ x: 400, y: 100 });
+  assert.equal(ed.board.undoStack.length, steps);
+  assert.equal(ed.hidden.size, 0);
+});
+
+test('insert space: only what is in sight is drawn live; taken back, nothing moves', () => {
+  const near = pen(100, 300), far = pen(100, 5000);
+  const ed = setup([near, far]);
+  ed.setTool('space');
+  ed.pointerDown({ x: 100, y: 200, button: 0 });
+  ed.pointerMove({ x: 100, y: 260 });
+  assert.deepEqual(ed.live().moving.items.map((it) => it.id), [near.id]);
+  assert.ok(ed.hidden.has(far.id));
+  ed.abort();
+  assert.equal(ed.hidden.size, 0);
+  assert.deepEqual(ed.board.get(near.id).pts, near.pts);
+  assert.equal(ed.board.undoStack.length, 0);
+});
+
+test('a turned item counts by its turned box', () => {
+  // a picture at (0, 100) turned a quarter back: it reaches up to y = 60
+  const pic = makeImage({ x: 0, y: 100, w: 40, h: 20, rot: -90, asset: 'b'.repeat(64), z: 1 });
+  const ed = setup([pic]);
+  assert.deepEqual(ed.board.beyond('y', 80), []);
+  assert.deepEqual(ed.board.beyond('y', 59.9).map((it) => it.id), [pic.id]);
+});

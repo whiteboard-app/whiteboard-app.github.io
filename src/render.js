@@ -7,8 +7,8 @@
 // drawn within this frame's time) is stood in for by a coarser one, or by its old self.
 //
 // Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
-// the editor draws live: the stroke in progress, the lasso, the selection, the eraser, the
-// laser.
+// the editor draws live: the stroke in progress, the lasso, the selection, space being put in
+// or taken out, the eraser, the laser.
 //
 // Items are drawn in drawOrder (board.js): as stacked, highlighter under ink. Text boxes are
 // drawn as pictures too: each is an SVG whose <foreignObject> holds its HTML and MathML (the
@@ -463,6 +463,7 @@ export class Renderer {
   #drawLive(zoom) {
     const { ctx } = this;
     const live = this.editor.live();
+    if (live.space) this.#drawSpace(live.space, zoom);
     if (live.moving) {
       ctx.save();
       const { f, tx, ty, rot = 0 } = live.moving;
@@ -547,6 +548,52 @@ export class Renderer {
     }
     this.#drawLasers(live.lasers, zoom);
     this.#drawPeers(zoom);
+  }
+
+  /**
+   * Space being put in or taken out: the line it starts from, across the window, and the band
+   * between it and where what moves has got to (shaded; struck through when it is closed).
+   */
+  #drawSpace({ axis, at, d }, zoom) {
+    const { ctx } = this;
+    const v = viewRect(this.editor.camera, this.canvas.width / this.dpr, this.canvas.height / this.dpr);
+    const y = axis !== 'x';
+    // a band [a, b] across the window, the other way along the line
+    const band = (a, b) => (y ? [v[0], a, v[2] - v[0], b - a] : [a, v[1], b - a, v[3] - v[1]]);
+    const rule = (p) => {
+      ctx.beginPath();
+      if (y) { ctx.moveTo(v[0], p); ctx.lineTo(v[2], p); } else { ctx.moveTo(p, v[1]); ctx.lineTo(p, v[3]); }
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineWidth = 1.25 / zoom;
+    if (d) {
+      const lo = Math.min(at, at + d), hi = Math.max(at, at + d);
+      ctx.fillStyle = d > 0 ? hexAlpha(this.accent, 0.08) : 'rgba(201, 42, 42, 0.12)';
+      ctx.fillRect(...band(lo, hi));
+      if (d < 0) {
+        // what is closed: struck through
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(...band(lo, hi));
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(201, 42, 42, 0.35)';
+        const step = 12 / zoom, span = y ? [v[0], v[2]] : [v[1], v[3]];
+        ctx.beginPath();
+        for (let s = Math.floor((span[0] - (hi - lo)) / step) * step; s < span[1]; s += step) {
+          if (y) { ctx.moveTo(s, hi); ctx.lineTo(s + (hi - lo), lo); } else { ctx.moveTo(hi, s); ctx.lineTo(lo, s + (hi - lo)); }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      ctx.strokeStyle = d > 0 ? this.accent : '#c92a2a';
+      rule(at + d);
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = d < 0 ? '#c92a2a' : this.accent;
+    rule(at);
+    ctx.restore();
   }
 
   /** Where the others point: an arrow in their colour, with their name. */
