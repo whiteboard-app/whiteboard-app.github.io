@@ -27,7 +27,8 @@ no installation, no account; your boards stay in your browser.
   it with the lasso), drag it to move it (a picture too). Maths goes between `$…$` (in the line) or `$$…$$` (on its own), in LaTeX:
   `$\frac{a}{b}$`, `$x_i^2$`, `$\sqrt[3]{x}$`, `$\sum_{k=1}^n$`, `$\int_0^\infty$`, Greek,
   `$\mathbb{R}$`, `$\hat x$`, `$\left( … \right)$`, `pmatrix`, `cases`, `aligned` and
-  more; `\$` is a dollar. `Esc`, `Ctrl+Enter` or a click elsewhere finishes. The browser
+  more; `\$` is a dollar. `Enter` starts a new line; `Esc`, `Ctrl+Enter` or a click
+  elsewhere finishes. A colour or a width picked while writing is the text box's. The browser
   draws the maths itself (MathML); what the converter does not know is shown in red.
   `$\newcommand{\R}{\mathbb{R}}$` or `$\newcommand{\abs}[1]{\left|#1\right|}$` (up to
   nine arguments, `#1`…`#9`) in any text box defines a macro for the whole board: every text

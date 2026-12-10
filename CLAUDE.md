@@ -161,6 +161,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `PLAYER` (fixed text, nothing of the board in it), allowed by its SHA-256 in the file's
   CSP `<meta>` (`default-src 'none'`, `img-src data:`): it loads nothing. No board data in
   it. `PLAYER` is a string here, so the DOM test skips it.
+- The floating controls keep out of each other's way: ui.js's `layout` measures them (on a
+  resize, and a ResizeObserver), `layout.js` decides. The toolbar is at the top while it fits
+  between the corners (as wide as it has been, so it does not jump with the tool), else at
+  the bottom above the view bar (which wraps); the board's name gives way to the top-right
+  buttons, which go below it on a phone; the slides panel stands above both bars.
 
 ## Sharing
 

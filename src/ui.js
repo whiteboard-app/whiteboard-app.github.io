@@ -30,6 +30,7 @@ import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
+import { barFitsTop, leftRoom, roomAbove } from './layout.js';
 import { slides, step, slideCamera, slideIn, slideAfter, slideMoved } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
@@ -524,6 +525,7 @@ function rename() {
   document.title = `${name} — Whiteboard`;
   store.putBoard({ ...meta }).catch(saveFailed);
   session?.renamed();
+  if (meta.github) updateGitHub();
 }
 
 // ---- sharing ------------------------------------------------------------------
@@ -2144,7 +2146,7 @@ function wireColorPanel() {
   wheel.addEventListener('pointerdown', (e) => {
     if (dragging !== null) return;
     e.preventDefault();
-    wheel.focus();
+    if (!editing) wheel.focus(); // a text box being written keeps the focus (its colour is picked)
     dragging = e.pointerId;
     wheel.setPointerCapture(e.pointerId);
     // from a dark grey (black ink), a colour on the wheel means that colour, not a near-black
@@ -2624,7 +2626,8 @@ const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(
 
 function onKeyDown(e) {
   if (typing(e.target)) {
-    if (e.key === 'Escape' || e.key === 'Enter') e.target.blur();
+    // Enter in a textarea (a text box) is a line break: Esc or Ctrl+Enter finish it there
+    if (e.key === 'Escape' || (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA')) e.target.blur();
     return;
   }
   const mod = e.ctrlKey || e.metaKey;
@@ -2672,7 +2675,41 @@ function onKeyUp(e) {
 
 // ---- start --------------------------------------------------------------------
 
+/**
+ * Keep the floating controls out of each other's way (layout.js): the board's name gives
+ * way to the buttons on the right, which go below it when even a short name would not fit
+ * beside them (a phone); the toolbar is at the top while it fits between the two
+ * corners, else at the bottom, above the view bar (which wraps in a narrow window); the
+ * slides panel stands above whichever is higher.
+ */
+let barWidest = 0;
+
+function layout() {
+  const q = (sel) => document.querySelector(sel);
+  const tl = q('.topleft'), tr = q('.topright'), bar = q('.toolbar'), zoom = q('.zoombar');
+  const box = (el) => (el.offsetWidth ? el.getBoundingClientRect() : null);
+  const r = box(tr);
+  const room = r ? leftRoom(box(tl)?.left ?? 12, r.left, 140) : null;
+  const stacked = !!r && room === null;
+  document.body.classList.toggle('stacked', stacked);
+  tl.style.maxWidth = room === null ? '' : `${room}px`;
+  const l = box(tl);
+  const was = document.body.classList.contains('lowbar');
+  // as wide as it has been (a selection's options, say): it does not move with the tool
+  barWidest = Math.max(barWidest, bar.offsetWidth);
+  const low = !barFitsTop(innerWidth, barWidest, l?.right ?? 0, r && !stacked ? r.left : innerWidth);
+  document.body.classList.toggle('lowbar', low);
+  const z = box(zoom);
+  const zoomRoom = z ? roomAbove(innerHeight, z.top) : 60;
+  document.body.style.setProperty('--zoom-room', `${zoomRoom}px`);
+  const b = box(bar);
+  document.body.style.setProperty('--bar-room', `${b && b.top > innerHeight / 2 ? roomAbove(innerHeight, b.top) : zoomRoom}px`);
+  // the slide shown is fitted between the controls
+  if (show && low !== was) showSlide();
+}
+
 function resize() {
+  layout();
   editor.setViewport(innerWidth, innerHeight);
   renderer.resize(innerWidth, innerHeight, devicePixelRatio || 1);
   if (show) showSlide(); // the slide, fitted to the new size (full screen, say)
@@ -2731,6 +2768,9 @@ export function start() {
 
   resize();
   addEventListener('resize', resize);
+  // the controls change size with the window, the avatars, the tool's options
+  const sizes = new ResizeObserver(() => layout());
+  for (const sel of ['.topleft', '.topright', '.toolbar', '.zoombar']) sizes.observe(document.querySelector(sel));
   // a window moved to a screen of another density
   const watchDpr = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { resize(); renderer.invalidateAll(); watchDpr(); }, { once: true });
   watchDpr();
@@ -2738,6 +2778,11 @@ export function start() {
   wireCanvas(canvas);
   buildToolbar();
   addEventListener('keydown', onKeyDown);
+  // a colour or size picked while writing a text box is for that box: the click must not
+  // take the focus from it (which would end the edit first); the colour panel's fields may
+  document.addEventListener('mousedown', (e) => {
+    if (editing && !typing(e.target) && e.target.closest?.('#swatches, #sizes, #customBtn, #colorPanel')) e.preventDefault();
+  });
   addEventListener('keyup', onKeyUp);
   document.addEventListener('copy', (e) => onCopy(e));
   document.addEventListener('cut', (e) => onCopy(e, true));
@@ -2782,6 +2827,7 @@ export function start() {
     renderer.background = e.target.value;
     renderer.request();
     if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
+    if (meta?.github) updateGitHub();
   });
 
   $('shareBtn').addEventListener('click', () => { toggleExport(false); toggleGitHub(false); toggleShare(); });
