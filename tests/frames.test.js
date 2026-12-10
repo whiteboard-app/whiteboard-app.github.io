@@ -314,3 +314,38 @@ test('text boxes are still grabbed inside a frame', () => {
   const ed = setup([f, t]);
   assert.equal(ed.movableAt(110, 110)?.id, t.id);
 });
+
+test('with the lasso, a picture or text box over a frame\'s name is taken, not the frame', () => {
+  const f = frame(100, 100, 300, 200, 'A', 1, 1);
+  const pic = makeImage({ x: 80, y: 40, w: 200, h: 120, asset: 'a'.repeat(64), z: 2 });
+  const ed = setup([f, pic]);
+  ed.setTool('lasso');
+  let asked = null;
+  ed.on((kind, data) => { if (kind === 'rename') asked = data.item; });
+  assert.ok(ed.frameLabelAt(110, 90), 'the name is under the picture');
+  assert.equal(ed.lassoTarget(110, 90)?.item?.id, pic.id);
+  drag(ed, [[110, 90]]);
+  assert.equal(asked, null);
+  assert.deepEqual([...ed.selection], [pic.id]);
+  ed.clearSelection();
+  drag(ed, [[110, 90], [150, 90], [200, 90]]);
+  assert.equal(ed.board.get(pic.id).x, 170);
+  assert.deepEqual(ed.board.get(f.id), f);
+});
+
+test('with the lasso, a press in the selection\'s box over a frame\'s name moves the selection', () => {
+  const f = frame(100, 100, 300, 200, 'A', 1, 1);
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [105, 40, 0.5, 200, 200, 0.5], z: 2 });
+  const ed = setup([f, s]);
+  ed.setTool('lasso');
+  ed.setSelection([s.id]);
+  assert.ok(ed.frameLabelAt(110, 90));
+  assert.deepEqual(ed.lassoTarget(110, 90), { selection: true });
+  drag(ed, [[110, 90], [140, 90], [160, 90]]);
+  assert.deepEqual(ed.board.get(s.id).pts.slice(0, 2), [155, 40]);
+  assert.deepEqual(ed.board.get(f.id), f);
+  assert.deepEqual([...ed.selection], [s.id]);
+  // a selected frame alone is still moved and renamed by its name
+  ed.setSelection([f.id]);
+  assert.equal(ed.lassoTarget(110, 90)?.frame?.id, f.id);
+});

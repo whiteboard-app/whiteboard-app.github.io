@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Editor } from '../src/editor.js';
-import { Board, makeStroke, makeText, makeImage, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
+import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, drawOrder, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
 import { readItem } from '../src/svgfile.js';
 
 function setup(items = []) {
@@ -790,4 +790,48 @@ test('copied text takes the definitions of the macros it uses to another board, 
   ed.setBoard(new Board([makeText({ x: 0, y: 0, text: '$\\newcommand{\\R}{\\mathbb{R}}$', size: 16, color: '#000000', w: 100, h: 20, z: 1 })]));
   ed.paste();
   assert.equal(ed.board.size, 2, 'nor onto a board that defines it the same');
+});
+
+test('restacking forward or backward skips steps that would not show: past a frame, highlighter past ink', () => {
+  const ink = (z, tool = 'pen') => makeStroke({ tool, color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 100, 0.5], z });
+  const a = ink(1);
+  const f = makeFrame({ x: -10, y: -10, w: 200, h: 200, name: 'A', order: 1, z: 2 });
+  const pic = makeImage({ x: 0, y: 0, w: 50, h: 50, asset: 'a'.repeat(64), z: 3 });
+  const ed = setup([a, f, pic]);
+  const order = () => drawOrder(ed.board.all()).map((i) => i.id);
+  ed.setSelection([a.id]);
+  const steps = ed.board.undoStack.length;
+  ed.restack('forward');
+  assert.deepEqual(order(), [f.id, pic.id, a.id], 'past the picture at once');
+  assert.equal(ed.board.undoStack.length, steps + 1);
+  ed.restack('backward');
+  assert.deepEqual(order(), [f.id, a.id, pic.id]);
+  ed.restack('backward');
+  assert.deepEqual(order(), [f.id, a.id, pic.id], 'nothing shows below the frame: no step');
+  assert.equal(ed.board.undoStack.length, steps + 2);
+  // highlighter stays under ink between two pictures: it goes past the picture at once
+  const h = ink(1, 'highlighter'), p = ink(2), q = makeImage({ x: 0, y: 0, w: 50, h: 50, asset: 'b'.repeat(64), z: 3 });
+  const ed2 = setup([h, p, q]);
+  ed2.setSelection([h.id]);
+  ed2.restack('forward');
+  assert.deepEqual(drawOrder(ed2.board.all()).map((i) => i.id), [p.id, q.id, h.id]);
+});
+
+test('the selection\'s box follows the board: a move, an undo, a change from a peer', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('lasso');
+  ed.setSelection([s.id]);
+  const box = ed.selectionBox();
+  assert.equal(ed.selectionBox(), box, 'kept while nothing changes');
+  drag(ed, [[5, 0], [25, 0], [45, 0]]);
+  assert.equal(ed.selectionBox()[0], box[0] + 40);
+  ed.undo();
+  assert.deepEqual(ed.selectionBox(), box);
+  ed.board.applyRemote([], [makeItem({ ...s, pts: [100, 100, 0.5, 110, 100, 0.5] })]);
+  assert.equal(ed.selectionBox()[0], box[0] + 100);
+  assert.equal(ed.selectedItems()[0].pts[0], 100);
+  ed.board.applyRemote([s.id], []);
+  assert.equal(ed.selectionBox(), null);
+  assert.equal(ed.framesOnly(), false);
 });
