@@ -22,7 +22,7 @@
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
-import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT } from './svgfile.js';
+import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT, FRAME_LABEL } from './svgfile.js';
 import { lookOf, inkOn, highlightOn } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
 import { macrosUsed } from './math.js';
@@ -110,7 +110,7 @@ function prepare(ctx) {
 
 /**
  * An SVG document (svgfile.js's toSVG) drawn on a new canvas `width` × `height` pixels, for
- * a .png or .pdf. Loaded from a data: URL: a picture made from a blob: URL and holding text
+ * a .png. Loaded from a data: URL: a picture made from a blob: URL and holding text
  * boxes (a <foreignObject>) would leave the canvas unreadable in Chrome.
  */
 export async function rasterize(svg, width, height) {
@@ -125,6 +125,73 @@ export async function rasterize(svg, width, height) {
   if (!ctx) throw new Error(`a picture of ${width} × ${height} pixels is too big for this browser`);
   ctx.drawImage(img, 0, 0, width, height);
   return canvas;
+}
+
+/** A text box as an SVG image of `s` pixels a unit, as shown on `surface` under `macros`. */
+function textSVG(it, surface, macros, s) {
+  const [w, h] = textRoom(it);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
+    `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, surface), macros)}</foreignObject></svg>`;
+}
+
+const PDF_TEXT_SCALE = 4; // a text box in a .pdf: four pixels a unit…
+const PDF_TEXT_SIDE = 8192; // …and no more than this a side
+
+/** The pixels of a canvas: {width, height, rgba}. */
+function pixelsOf(canvas) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(`a picture of ${canvas.width} × ${canvas.height} pixels is too big for this browser`);
+  return { width: canvas.width, height: canvas.height, rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+}
+
+/**
+ * A text box's pixels for a .pdf (pdf.js), drawn over its textRoom as on the board, on
+ * nothing (see-through). From a data: URL, as `rasterize`: a blob: one leaves the canvas
+ * unreadable in Chrome.
+ */
+export async function textPixels(it, surface, macros) {
+  const [w, h] = textRoom(it);
+  const s = Math.min(PDF_TEXT_SCALE, PDF_TEXT_SIDE / Math.max(w, h, 1));
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(textSVG(it, surface, macros, s))}`;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.ceil(w * s));
+  canvas.height = Math.max(1, Math.ceil(h * s));
+  canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return pixelsOf(canvas);
+}
+
+/**
+ * A frame's name for a .pdf, as the .svg writes it (FRAME_LABEL units, the label colour):
+ * its pixels and its size in board units, the baseline FRAME_LABEL below its top.
+ */
+export function labelPixels(name, surface) {
+  const s = PDF_TEXT_SCALE;
+  const canvas = document.createElement('canvas');
+  let ctx = canvas.getContext('2d');
+  const font = `${FRAME_LABEL * s}px ${TEXT_FONT}`;
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(name).width / s) + 2, h = Math.ceil(FRAME_LABEL * 1.3);
+  canvas.width = Math.min(PDF_TEXT_SIDE, w * s);
+  canvas.height = h * s;
+  ctx = canvas.getContext('2d');
+  ctx.font = font;
+  ctx.fillStyle = lookOf(surface).label;
+  ctx.fillText(name, 0, FRAME_LABEL * s);
+  return { ...pixelsOf(canvas), w: canvas.width / s, h };
+}
+
+/** A picture's pixels (a PNG, GIF or WebP: its first frame), made smaller if a side is over `max`. */
+export async function picturePixels(blob, max) {
+  const bmp = await createImageBitmap(blob);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bmp.width * k));
+  canvas.height = Math.max(1, Math.round(bmp.height * k));
+  canvas.getContext('2d')?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return pixelsOf(canvas);
 }
 
 export class Renderer {
@@ -236,9 +303,7 @@ export class Renderer {
     if (hit) return hit.img;
     const entry = { img: null };
     m.set(key, entry);
-    const [w, h] = textRoom(it);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface), this.macros)}</foreignObject></svg>`;
+    const svg = textSVG(it, this.surface, this.macros, s);
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const img = new Image();
     img.src = url;
@@ -260,10 +325,8 @@ export class Renderer {
     if (hit) return hit.img;
     const entry = { img: null };
     m.set(this.surface, entry);
-    const [w, h] = textRoom(it);
-    const s = Math.min(2, 1024 / Math.max(w, h, 1));
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface), this.macros)}</foreignObject></svg>`;
+    const s = Math.min(2, 1024 / Math.max(...textRoom(it), 1));
+    const svg = textSVG(it, this.surface, this.macros, s);
     const img = new Image();
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     img.decode().then(() => { entry.img = img; }).catch((err) => console.warn('text box not drawn:', err));

@@ -110,8 +110,10 @@ no installation, no account; your boards stay in your browser.
   whose name, or whose text boxes, have every word you type in them (`Enter` opens the
   first). *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
   shows in any browser and on GitHub — with the board itself (pictures included) kept inside
-  it, so that *open file…* can read it back. *.png* is a picture of it at twice its size,
-  *.pdf* one page the size of the board. With something selected, the same menu also saves
+  it, so that *open file…* can read it back. *.png* is a picture of it at twice its size.
+  *.pdf* draws it in vectors, so that lines stay sharp at any zoom (text boxes go in as fine
+  pictures): one page the size of the board, or, on a board with slides, one page per slide,
+  in their order, each just what the frame holds. With something selected, the same menu also saves
   only the selection, or copies it as a picture (`Ctrl+Shift+C`, or the picture button next
   to the stacking arrows) to paste into another program. Below the list it says how much the
   site keeps in this browser.
