@@ -18,7 +18,8 @@
 // level, kept, under the board's LaTeX macros the box uses (math.js's macrosUsed): a changed
 // definition draws again only the boxes that use it.
 //
-// Browser only (canvas); the geometry it draws is tested in geometry.test.js.
+// Browser only (canvas); the geometry it draws is tested in geometry.test.js, what it keeps
+// in render.test.js (with the browser stood in for).
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
@@ -29,10 +30,12 @@ import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
 import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
 import { labelBox, labelShown, cutName, LABEL_PX, LABEL_GAP_PX } from './frames.js';
+import { jpegInfo } from './pdf.js';
 
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
 const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next frame
+const PICTURE_BYTES = 256 * 2 ** 20; // decoded pictures kept, besides those just drawn
 
 /** @typedef {import('./board.js').Item} Item */
 
@@ -93,8 +96,12 @@ function usesOf(it, macros) {
   usesCache.set(it, { macros, uses });
   return uses;
 }
-/** The item as a plain polyline for drawing at `scale` (a power of two). */
+/**
+ * The item as a plain polyline for drawing at `scale`, kept for the power of two at or above
+ * it: a scale that changes every frame (a selection being scaled) does not add a path each time.
+ */
 function simpleOf(item, scale) {
+  scale = 2 ** Math.ceil(Math.log2(scale));
   let m = simpleCache.get(item);
   if (!m) simpleCache.set(item, (m = new Map()));
   let r = m.get(scale);
@@ -103,6 +110,48 @@ function simpleOf(item, scale) {
     m.set(scale, r);
   }
   return r;
+}
+
+/**
+ * The pixels a unit a text box's image is drawn at for `scale` device pixels a unit: the
+ * power of two at or above it, but none bigger than 4096 pixels a side for a box of `room`.
+ */
+export function textScale(scale, [w, h]) {
+  return Math.min(2 ** Math.ceil(Math.log2(scale)), 2 ** Math.floor(Math.log2(4096 / Math.max(w, h, 1))));
+}
+
+/**
+ * A picture's size as shown (a JPEG turned by its Exif orientation) from the first bytes of
+ * its file: a PNG, GIF, WebP or JPEG. Null if it cannot be read from them.
+ */
+export function pictureSize(b) {
+  const u16 = (i) => b[i] | (b[i + 1] << 8), u24 = (i) => u16(i) | (b[i + 2] << 16);
+  const tag = (i, t) => String.fromCharCode(...b.subarray(i, i + t.length)) === t;
+  let size = null;
+  if (b.length >= 24 && tag(1, 'PNG') && tag(12, 'IHDR')) {
+    const be = (i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+    size = { width: be(16), height: be(20) };
+  } else if (b.length >= 10 && tag(0, 'GIF8')) size = { width: u16(6), height: u16(8) };
+  else if (b.length >= 30 && tag(0, 'RIFF') && tag(8, 'WEBP')) {
+    if (tag(12, 'VP8 ')) size = { width: u16(26) & 0x3fff, height: u16(28) & 0x3fff };
+    else if (tag(12, 'VP8L')) {
+      const bits = (b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)) >>> 0;
+      size = { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    } else if (tag(12, 'VP8X')) size = { width: u24(24) + 1, height: u24(27) + 1 };
+  } else {
+    const j = jpegInfo(b);
+    if (j) size = j.orientation >= 5 && j.orientation <= 8 ? { width: j.height, height: j.width } : { width: j.width, height: j.height };
+  }
+  return size?.width > 0 && size.height > 0 ? size : null;
+}
+
+/**
+ * How many times a picture of `w` × `h` pixels can be halved and still have a pixel for each
+ * device pixel when item `it` is drawn at `scale` device pixels a unit (0: as it is).
+ */
+export function pictureHalvings(w, h, it, scale) {
+  const k = Math.floor(Math.log2(Math.min(w / (it.w * scale), h / (it.h * scale))));
+  return k > 0 ? Math.min(k, Math.floor(Math.log2(Math.min(w, h)))) : 0;
 }
 
 /**
@@ -233,8 +282,16 @@ export class Renderer {
     this.frame = 0; // counts draw()s: a tile's `used` is the last frame that showed it
     this.pending = false;
     this.spare = [];
-    /** pictures: asset id → {bitmap, state}; `loadAsset` (set by ui.js) fetches the bytes */
+    /** pictures: asset id → {state: 'loading', 'ready' or 'missing', w, h: its size, 0 if unknown} */
+    this.pictures = new Map();
+    /**
+     * pictures decoded, least recently drawn first: `${id}/${halvings}` → {bitmap (null while
+     * it is decoded), bytes, used: the last frame that drew it}; PICTURE_BYTES at most, besides
+     * those just drawn
+     */
     this.bitmaps = new Map();
+    this.bitmapBytes = 0;
+    /** `loadAsset` (set by ui.js) fetches a picture's bytes */
     /** @type {(id: string) => Promise<Blob|undefined>} */
     this.loadAsset = async () => undefined;
     /** the board's LaTeX macros (math.js's collectMacros) */
@@ -250,26 +307,93 @@ export class Renderer {
     }
   }
 
-  /** A picture's bitmap, or null while it is being loaded (its tiles are drawn again then). */
-  bitmap(id) {
-    let b = this.bitmaps.get(id);
-    if (b) return b.bitmap;
-    b = { bitmap: null, state: 'loading' };
-    this.bitmaps.set(id, b);
+  /**
+   * A picture's bitmap for drawing item `it` at `scale` device pixels a unit, decoded no
+   * bigger than that needs (pictureHalvings), or null while it is loaded (its tiles are drawn
+   * again then). Meanwhile another size of it stands in, if one is decoded. `done`: it is the
+   * one asked for, or the picture is missing.
+   * @returns {{bitmap: ImageBitmap|null, done: boolean}}
+   */
+  pictureFor(it, scale) {
+    const id = it.asset;
+    const p = this.pictures.get(id) ?? this.#readPicture(id);
+    if (p.state !== 'ready') return { bitmap: null, done: p.state === 'missing' };
+    const k = p.w ? pictureHalvings(p.w, p.h, it, scale) : 0;
+    const key = `${id}/${k}`;
+    let b = this.bitmaps.get(key);
+    if (b) {
+      this.bitmaps.delete(key);
+      this.bitmaps.set(key, b);
+      b.used = Math.max(b.used, this.frame);
+    } else b = this.#decode(id, p, k);
+    if (b.bitmap) return { bitmap: b.bitmap, done: true };
+    for (let d = 1; d <= 30; d++) {
+      for (const o of [this.bitmaps.get(`${id}/${k - d}`), this.bitmaps.get(`${id}/${k + d}`)]) {
+        if (o?.bitmap) { o.used = Math.max(o.used, this.frame); return { bitmap: o.bitmap, done: false }; }
+      }
+    }
+    return { bitmap: null, done: false };
+  }
+
+  /** Start reading the size of picture `id` (from the first bytes of its file). */
+  #readPicture(id) {
+    const p = { state: 'loading', w: 0, h: 0 };
+    this.pictures.set(id, p);
     this.loadAsset(id)
-      .then((blob) => (blob ? createImageBitmap(blob) : null))
+      .then(async (blob) => {
+        if (this.pictures.get(id) !== p) return;
+        if (!blob) { p.state = 'missing'; return; }
+        // unread: it is decoded whole once, and its size taken from that
+        const size = pictureSize(new Uint8Array(await blob.slice(0, 2 ** 18).arrayBuffer()));
+        p.w = size?.width ?? 0;
+        p.h = size?.height ?? 0;
+        p.state = 'ready';
+      })
+      .catch(() => { p.state = 'missing'; })
+      .finally(() => { if (this.pictures.get(id) === p) this.#redrawAsset(id); });
+    return p;
+  }
+
+  /** Start decoding picture `id` (`p` in this.pictures) halved `k` times. */
+  #decode(id, p, k) {
+    const key = `${id}/${k}`;
+    const b = { bitmap: null, bytes: 0, used: this.frame };
+    this.bitmaps.set(key, b);
+    const opts = k && p.w
+      ? { resizeWidth: Math.max(1, Math.round(p.w / 2 ** k)), resizeHeight: Math.max(1, Math.round(p.h / 2 ** k)), resizeQuality: 'high' }
+      : {};
+    this.loadAsset(id)
+      .then((blob) => (blob ? createImageBitmap(blob, opts) : null))
       .then((bmp) => {
         // forgotten meanwhile (another board): not kept
-        if (this.bitmaps.get(id) !== b) { bmp?.close?.(); return; }
+        if (this.bitmaps.get(key) !== b) { bmp?.close?.(); return; }
+        if (!bmp) throw new Error('no bytes');
         b.bitmap = bmp;
-        b.state = bmp ? 'ready' : 'missing';
+        b.bytes = bmp.width * bmp.height * 4;
+        // kept through the frame that draws it
+        b.used = this.frame + 1;
+        this.bitmapBytes += b.bytes;
+        if (!p.w) { p.w = bmp.width; p.h = bmp.height; }
         this.#redrawAsset(id);
       })
       .catch(() => {
-        b.state = 'missing';
-        if (this.bitmaps.get(id) === b) this.#redrawAsset(id);
+        if (this.bitmaps.get(key) !== b) return;
+        this.bitmaps.delete(key);
+        p.state = 'missing';
+        this.#redrawAsset(id);
       });
-    return null;
+    return b;
+  }
+
+  /** Close the least recently drawn pictures beyond PICTURE_BYTES (they are decoded again when drawn). */
+  #trimBitmaps() {
+    for (const [key, b] of this.bitmaps) {
+      if (this.bitmapBytes <= PICTURE_BYTES) break;
+      if (!b.bitmap || b.used >= this.frame) continue; // being decoded, or just drawn
+      b.bitmap.close?.();
+      this.bitmapBytes -= b.bytes;
+      this.bitmaps.delete(key);
+    }
   }
 
   /** Draw the pictures of asset `id` again. */
@@ -277,10 +401,21 @@ export class Renderer {
     for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
   }
 
+  /** Let go of picture `id`'s bitmaps. */
+  #dropBitmaps(id) {
+    for (const [key, b] of this.bitmaps) {
+      if (!key.startsWith(`${id}/`)) continue;
+      b.bitmap?.close?.();
+      this.bitmapBytes -= b.bytes;
+      this.bitmaps.delete(key);
+    }
+  }
+
   /** A picture whose bytes have just been stored (from another browser, a file): load it again where it is used. */
   forgetBitmap(id) {
-    if (this.bitmaps.get(id)?.state === 'ready') return;
-    this.bitmaps.delete(id);
+    if (this.pictures.get(id)?.state === 'ready') return;
+    this.pictures.delete(id);
+    this.#dropBitmaps(id);
     this.#redrawAsset(id);
   }
 
@@ -288,18 +423,29 @@ export class Renderer {
   forgetBitmaps() {
     for (const b of this.bitmaps.values()) b.bitmap?.close?.();
     this.bitmaps.clear();
+    this.bitmapBytes = 0;
+    this.pictures.clear();
   }
 
   /** A picture just made: no need to load it. */
-  addBitmap(id, bitmap) { this.bitmaps.set(id, { bitmap, state: 'ready' }); }
+  addBitmap(id, bitmap) {
+    this.#dropBitmaps(id);
+    this.pictures.set(id, { state: 'ready', w: bitmap.width, h: bitmap.height });
+    const bytes = bitmap.width * bitmap.height * 4;
+    this.bitmaps.set(`${id}/0`, { bitmap, bytes, used: this.frame + 1 });
+    this.bitmapBytes += bytes;
+  }
 
-  /** Draw a picture item (a grey box while it loads, a crossed one if it is missing). */
-  drawImageItem(ctx, it) {
-    const bmp = this.bitmap(it.asset);
-    if (bmp) { ctx.drawImage(bmp, 0, 0, it.w, it.h); return; }
+  /**
+   * Draw a picture item at `scale` device pixels a unit (a grey box while it loads, a crossed
+   * one if it is missing). Whether it is drawn as it will stay (pictureFor's `done`).
+   */
+  drawImageItem(ctx, it, scale) {
+    const { bitmap, done } = this.pictureFor(it, scale);
+    if (bitmap) { ctx.drawImage(bitmap, 0, 0, it.w, it.h); return done; }
     ctx.fillStyle = '#e9ecef';
     ctx.fillRect(0, 0, it.w, it.h);
-    if (this.bitmaps.get(it.asset)?.state === 'missing') {
+    if (this.pictures.get(it.asset)?.state === 'missing') {
       ctx.strokeStyle = '#adb5bd';
       ctx.lineWidth = Math.max(it.w, it.h) / 100;
       ctx.beginPath();
@@ -307,30 +453,38 @@ export class Renderer {
       ctx.moveTo(it.w, 0); ctx.lineTo(0, it.h);
       ctx.stroke();
     }
+    return done;
   }
 
   /**
-   * A text box as an image drawn for `scale` device pixels per world unit, or null while the
-   * browser draws it (its tiles are drawn again then).
+   * A text box as an image drawn for `scale` device pixels per world unit (textScale). While
+   * the browser draws it, the image for another scale stands in, or null if there is none (its
+   * tiles are drawn again once it is drawn).
    */
   textImage(it, scale) {
-    // a power of two, and no bigger than 4096 pixels a side
-    const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(...textRoom(it), 1))));
+    const s = textScale(scale, textRoom(it));
     const m = textEntries(textCache, it, this.macros);
     const key = `${this.surface}:${s}`;
     const hit = m.get(key);
-    if (hit) return hit.img;
-    const entry = { img: null };
-    m.set(key, entry);
-    const svg = textSVG(it, this.surface, this.macros, s);
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-    const img = new Image();
-    img.src = url;
-    img.decode()
-      .then(() => { entry.img = img; this.invalidate(it.bbox); })
-      .catch((err) => console.warn('text box not drawn:', err))
-      .finally(() => URL.revokeObjectURL(url));
-    return null;
+    if (hit?.img) return hit.img;
+    if (!hit) {
+      const entry = { img: null, surface: this.surface, s };
+      m.set(key, entry);
+      const svg = textSVG(it, this.surface, this.macros, s);
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      const img = new Image();
+      img.src = url;
+      img.decode()
+        .then(() => { entry.img = img; this.invalidate(it.bbox); })
+        .catch((err) => console.warn('text box not drawn:', err))
+        .finally(() => URL.revokeObjectURL(url));
+    }
+    // meanwhile, the one drawn for the nearest scale, if any (blurrier or sharper, but there)
+    let near = null;
+    for (const e of m.values()) {
+      if (e.img && e.surface === this.surface && (!near || Math.abs(Math.log2(e.s / s)) < Math.abs(Math.log2(near.s / s)))) near = e;
+    }
+    return near?.img ?? null;
   }
 
   /**
@@ -384,9 +538,13 @@ export class Renderer {
       if (it.kind === 'frame') { this.drawFrame(ctx, it, s, false); continue; }
       // strokes at least a device pixel wide, or a board seen from afar is hardly there
       if (it.kind === 'stroke') { drawStroke(ctx, it, level >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, level), this.surface, false, 1.2 / s); continue; }
-      if (it.kind !== 'text') {
-        this.drawItem(ctx, it, level);
-        if (it.kind === 'image' && this.bitmaps.get(it.asset)?.state === 'loading') complete = false;
+      if (it.kind === 'image') {
+        // a picture no bigger than the thumbnail needs
+        ctx.save();
+        ctx.translate(it.x, it.y);
+        if (it.rot) ctx.rotate((it.rot * Math.PI) / 180);
+        if (!this.drawImageItem(ctx, it, s)) complete = false;
+        ctx.restore();
         continue;
       }
       if (!text) continue;
@@ -440,7 +598,7 @@ export class Renderer {
     ctx.save();
     ctx.translate(it.x, it.y);
     if (it.rot) ctx.rotate((it.rot * Math.PI) / 180);
-    if (it.kind === 'image') this.drawImageItem(ctx, it);
+    if (it.kind === 'image') this.drawImageItem(ctx, it, scale);
     else {
       const img = this.textImage(it, scale);
       if (img) ctx.drawImage(img, 0, 0, ...textRoom(it));
@@ -570,6 +728,7 @@ export class Renderer {
     prepare(ctx);
     this.#drawLive(c.zoom);
     if (this.editor.pruneLasers(performance.now())) more = true;
+    this.#trimBitmaps();
     if (more) this.request();
   }
 

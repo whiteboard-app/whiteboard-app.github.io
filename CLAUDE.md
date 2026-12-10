@@ -70,7 +70,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   live layer (stroke in progress, lasso, selection and its resize and turning handles, eraser, laser) on
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
   same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
-  zoom level. Their size is measured in the DOM (`textlayer.js`) when they are edited.
+  zoom level (`textScale`: at most 4096 px a side); until it is, the image for the nearest
+  level stands in. Their size is measured in the DOM (`textlayer.js`) when they are edited.
+  Pictures are decoded no bigger than they are drawn (halved by powers of two,
+  `pictureHalvings`, from the size `pictureSize` reads in their first bytes), and those
+  decoded kept to `PICTURE_BYTES`, the least recently drawn let go first.
 - LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
