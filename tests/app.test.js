@@ -44,7 +44,7 @@ test('the manifest is valid and its icons exist', () => {
 
 test('Pages publishes everything the page refers to', () => {
   const wf = read('.github/workflows/pages.yml');
-  for (const f of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src', 'vendor']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
+  for (const f of ['index.html', 'slides.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src', 'vendor']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
 });
 
 test('the Content Security Policy allows nothing inline and no other site than the relays and GitHub\'s API', async () => {
@@ -62,6 +62,18 @@ test('the Content Security Policy allows nothing inline and no other site than t
   assert.doesNotMatch(html, /\son[a-z]+="/, 'no inline handlers');
 });
 
+test('slides.html has the slides\' own policy, and its script\'s: the player runs there, nothing else', async () => {
+  const { playerCSP, playerHash } = await import('../src/slideshow.js');
+  const html = read('slides.html');
+  const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  const hash = await playerHash();
+  assert.equal(csp, playerCSP(`'self' ${hash}`), 'playerCSP with this page\'s script: update the hash in slides.html when PLAYER changes');
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'no inline script of its own');
+  assert.match(html, /<script type="module" src="src\/slidesview\.js"><\/script>/);
+  const sw = read('sw.js');
+  assert.ok(sw.includes("'slides.html'"), 'kept for offline');
+});
+
 test('every id ui.js looks up is in the page', () => {
   const html = read('index.html');
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
@@ -73,7 +85,7 @@ test('only ui.js, render.js and textlayer.js touch the DOM; only store.js the st
     const src = read(`src/${f}`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
       // the script of an exported presentation is text here: it runs in that file, not in the app
       .replace(/export const PLAYER = String\.raw`[^`]*`;/, '');
-    if (!['ui.js', 'render.js', 'textlayer.js', 'main.js'].includes(f)) assert.doesNotMatch(src, /\b(document|window|navigator|location)\.|\bnew Path2D\b|\brequestAnimationFrame\(/, f);
+    if (!['ui.js', 'render.js', 'textlayer.js', 'main.js', 'slidesview.js'].includes(f)) assert.doesNotMatch(src, /\b(document|window|navigator|location)\.|\bnew Path2D\b|\brequestAnimationFrame\(/, f);
     if (f !== 'store.js') assert.doesNotMatch(src, /\bindexedDB\b/, f);
   }
 });

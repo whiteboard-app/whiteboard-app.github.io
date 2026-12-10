@@ -182,6 +182,13 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `PLAYER` (fixed text, nothing of the board in it), allowed by its SHA-256 in the file's
   CSP `<meta>` (`default-src 'none'`, `img-src data:`): it loads nothing. No board data in
   it. `PLAYER` is a string here, so the DOM test skips it.
+  *present slides in a new tab* (`presentInTab` in ui.js) opens `slides.html` at the click
+  (so no pop-up blocker stops it), makes the same .html and posts it there once
+  `src/slidesview.js` says it is ready (both check the other's window and this origin);
+  the page writes it in as its document. Not a blob: URL: a blob: document keeps the app's
+  CSP, under which the player and the slides' styles would not run. `slides.html`'s CSP is
+  `playerCSP` with `'self'` for its script (a test checks it: change the hash there when
+  PLAYER changes); it is in SHELL, and the service worker serves it offline.
 - The floating controls keep out of each other's way: ui.js's `layout` measures them (on a
   resize, and a ResizeObserver), `layout.js` decides. The toolbar is at the top while it fits
   between the corners (as wide as it has been, so it does not jump with the tool), else at

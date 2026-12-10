@@ -133,7 +133,9 @@ no installation, no account; your boards stay in your browser.
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size.
   *.pdf* draws it in vectors, so that lines stay sharp at any zoom (text boxes go in as fine
   pictures): one page the size of the board, or, on a board with slides, one page per slide,
-  in their order, each just what the frame holds. *slides as .html* (on a board with slides)
+  in their order, each just what the frame holds. *present slides in a new tab* opens the
+  slides at once, as the .html below shows them (a reload of that tab, though, leaves it
+  empty: present again from the board). *slides as .html* (on a board with slides)
   is a presentation in one file, to open in any browser, from disk too, with nothing else
   needed: each slide as big as the window allows, drawn as in the .svg (maths included).
   `→`, `Space`, `Enter` or `PageDown` for the next, `←`, `PageUp` or `Backspace` back,
