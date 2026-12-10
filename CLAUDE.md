@@ -254,7 +254,7 @@ localhost (`ALLOWED_ORIGINS` in `worker/wrangler.toml`).
 
 ## Workflow
 
-`master` is protected: every change goes through a pull request (opened as a draft), CI's
+`master` is protected: every change goes through a pull request (a standard one, ready to merge: not a draft), CI's
 `test` job must pass, and Ondra merges by hand on GitHub. Never push to `master`, and never
 merge a pull request. Merging deploys the site.
 
