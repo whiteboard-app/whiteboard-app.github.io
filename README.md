@@ -35,8 +35,10 @@ no installation, no account; your boards stay in your browser.
   wins. A command the converter knows (`\frac`, `\vec`…) can be changed only with
   `\renewcommand`. A definition shows as nothing, except in a text box that holds nothing
   but definitions: there they are shown small and grey. A macro that never ends (one that
-  calls itself) is stopped and shown in red. Changing a definition fits the text boxes that
-  use it to their new size, in the same step.
+  calls itself) is stopped and shown in red, and so is a text box whose macros grow too big.
+  Changing a definition fits the text boxes that use it to their new size, in the same step.
+  Copying text, or saving a selection as .svg, takes along the text boxes that define the
+  macros it uses; pasted on a board that already defines them the same, they are left out.
 - **Pictures**: paste one (`Ctrl+V`), drop it on the board, or pick it with the picture
   button. PNG, JPEG, GIF and WebP; very big ones are made smaller. A picture is kept once in
   this browser, whatever boards use it; one that no board uses any more (deleted, or on a
@@ -71,7 +73,8 @@ no installation, no account; your boards stay in your browser.
   next, `←` or `PageUp` back, `Home` and `End`, or the ‹ › buttons; `Esc` or *end* stops.
   The pen, highlighter, eraser and laser still work while presenting, so you can write on
   the slides. On a shared board, *present: others follow my view* first, and the others
-  follow you from slide to slide.
+  follow you from slide to slide. If the slide shown goes (undone, deleted, or by someone
+  else), the show goes to the one that took its place, and ends when none are left.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.
   `Ctrl+=` / `Ctrl+−` zoom, `Ctrl+0` is 100 %, `Shift+1` (*fit*) shows the whole board, or

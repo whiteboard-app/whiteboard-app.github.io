@@ -28,7 +28,7 @@ import { drawOrder, textRoom } from './board.js';
 import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
 import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
-import { labelBox, LABEL_PX, LABEL_GAP_PX } from './frames.js';
+import { labelBox, labelShown, cutName, LABEL_PX, LABEL_GAP_PX } from './frames.js';
 
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
@@ -66,11 +66,30 @@ function textEntries(cache, it, macros) {
   return m.images;
 }
 
+// frames' names as cut to the room they have (in pixels: the name is the same size on the
+// screen at any zoom): name → room → what is drawn
+const labelCache = new Map();
+
+/** Frame name `name` cut to `room` pixels (frames.js's cutName), in `ctx`'s font for `zoom`. */
+function labelText(ctx, name, room, zoom) {
+  let m = labelCache.get(name);
+  if (!m) {
+    if (labelCache.size > 2000) labelCache.clear();
+    labelCache.set(name, (m = new Map()));
+  }
+  let cut = m.get(room);
+  if (cut === undefined && m.size > 64) m.clear();
+  if (cut === undefined) m.set(room, (cut = cutName(name, room, (s) => ctx.measureText(s).width * zoom)));
+  return cut;
+}
+
 /** What of `macros` text box `it` uses (macrosUsed), kept for the last macros asked about. */
 function usesOf(it, macros) {
   const hit = usesCache.get(it);
   if (hit?.macros === macros) return hit.uses;
-  const uses = macrosUsed(it.text, macros);
+  let uses = '';
+  // macrosUsed does not throw; but should anything, one box must not stop the board's drawing
+  try { uses = macrosUsed(it.text, macros); } catch { /* drawn as it is */ }
   usesCache.set(it, { macros, uses });
   return uses;
 }
@@ -394,17 +413,11 @@ export class Renderer {
     ctx.beginPath();
     ctx.roundRect(f.x, f.y, f.w, f.h, Math.min(8 / zoom, f.w / 4, f.h / 4));
     ctx.stroke();
-    if (label && f.name) {
+    if (label && f.name && labelShown(f, zoom)) {
       ctx.font = `500 ${LABEL_PX / zoom}px ${TEXT_FONT}`;
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = look.label;
-      const room = labelBox(f, zoom)[2] - f.x;
-      let name = f.name;
-      if (ctx.measureText(name).width > room) {
-        while (name.length > 1 && ctx.measureText(`${name}…`).width > room) name = name.slice(0, -1);
-        name += '…';
-      }
-      ctx.fillText(name, f.x, f.y - LABEL_GAP_PX / zoom);
+      ctx.fillText(labelText(ctx, f.name, Math.floor((labelBox(f, zoom)[2] - f.x) * zoom), zoom), f.x, f.y - LABEL_GAP_PX / zoom);
     }
     ctx.restore();
   }

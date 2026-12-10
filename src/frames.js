@@ -81,6 +81,16 @@ export function step(at, n, how) {
   return Math.max(0, Math.min(n - 1, to));
 }
 
+/**
+ * Which of slides `list` a slide show is at, having shown slide `id`, the `at`th: that slide
+ * where it is now, or, if it is gone (undone, deleted, by a peer), the one that took its
+ * place (the last, if it was the last). -1 when there are none.
+ */
+export function slideAfter(list, id, at) {
+  const k = list.findIndex((it) => it.id === id);
+  return k >= 0 ? k : list.length ? Math.max(0, Math.min(at, list.length - 1)) : -1;
+}
+
 /** Whether box `b` lies wholly in frame `f`. */
 export const inFrame = (f, b) => b[0] >= f.x && b[1] >= f.y && b[2] <= f.x + f.w && b[3] <= f.y + f.h;
 
@@ -104,9 +114,30 @@ export function labelBox(f, zoom) {
   return [f.x, f.y - (LABEL_GAP_PX + LABEL_H_PX) / zoom, f.x + w, f.y];
 }
 
+/** Whether frame `f`'s name is shown at `zoom`: not when the frame is too small to see it by. */
+export const labelShown = (f, zoom) => f.w * zoom >= MIN_FRAME_PX;
+
+/**
+ * Name `name` cut to `room` (pixels), with "…" where it is cut: the longest start that fits,
+ * found by halving (`width` measures a string, in pixels, as drawn).
+ */
+export function cutName(name, room, width) {
+  if (width(name) <= room) return name;
+  let lo = 0, hi = name.length - 1; // a start of lo characters fits (or is the least shown)
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (width(`${name.slice(0, mid)}…`) <= room) lo = mid; else hi = mid - 1;
+  }
+  // at least a character, and never half of a surrogate pair
+  let n = Math.max(lo, 1);
+  if (/[\uD800-\uDBFF]/.test(name[n - 1] ?? '')) n = n > 1 ? n - 1 : n + 1;
+  return `${name.slice(0, n)}…`;
+}
+
 /** The frame whose name is at world point (x, y) at `zoom`, the topmost, or null. @param {Frame[]} frames bottom to top */
 export function labelAt(frames, x, y, zoom) {
   for (let k = frames.length - 1; k >= 0; k--) {
+    if (!labelShown(frames[k], zoom)) continue;
     const b = labelBox(frames[k], zoom);
     if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) return frames[k];
   }

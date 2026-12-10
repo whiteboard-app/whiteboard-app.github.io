@@ -41,7 +41,10 @@ const num = (v) => String(Math.round(v * 100) / 100);
  * `macros`: the board's (math.js's collectMacros).
  */
 export function textXHTML(it, color = it.color, macros = null) {
-  const parts = parseRich(it.text, macros).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
+  let parts;
+  // parseRich does not throw; but should anything, the box is its text, marked, not a board
+  // that cannot be drawn or saved
+  try { parts = parseRich(it.text, macros).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join(''); } catch { parts = `<span class="wb-err">${xml(it.text)}</span>`; }
   const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${color};white-space:pre;margin:0;padding:1px`;
   return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
 }

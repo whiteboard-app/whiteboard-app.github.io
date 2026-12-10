@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { latex, parseRich, toXML, alphabet, tokenize, collectMacros, sameMacros, macrosUsed } from '../src/math.js';
+import { latex, parseRich, toXML, alphabet, tokenize, collectMacros, sameMacros, macrosUsed, definingBoxes, sameLook } from '../src/math.js';
 
 const m = (src, display = false) => toXML(latex(src, display)).replace(/^<math[^>]*>|<\/math>$/g, '');
 
@@ -192,6 +192,33 @@ test('macros: an untrusted board cannot make expansion run away', () => {
   assert.doesNotMatch(toXML(latex('\\nine{\\nine{x}}', false, { macros })), /wb-err/, 'within the limits it works');
 });
 
+test('macros: text put into \\text{…} counts, and a text box has one budget for all its formulas', () => {
+  // each level puts its argument into \text ten times: eight levels would make a string of 10^9
+  const names = 'abcdefghijkl';
+  let defs = '';
+  for (let k = 0; k < 12; k++) defs += `\\newcommand{\\q${names[k]}}[1]{${k < 11 ? `\\q${names[k + 1]}` : ''}\\text{${'#1'.repeat(10)}}}`;
+  const bomb = collectMacros([box(`$${defs}$`)]);
+  let t = Date.now();
+  const segs = parseRich('$\\qa{xxxxxxxxxx}$ and $x$', bomb);
+  const xml = segs.map((s) => ('math' in s ? toXML(s.math) : s.text)).join('');
+  assert.ok(Date.now() - t < 200, 'fast');
+  assert.ok(xml.length < 1000, 'small');
+  assert.match(xml, /<mtext class="wb-err">\\qa\{xxxxxxxxxx\}<\/mtext>/, 'shown as an error');
+  assert.match(xml, /<mi>x<\/mi>/, 'the box’s other formulas still drawn');
+  assert.match(macrosUsed('$\\qa{xxxxxxxxxx}$', bomb), /^qa=/);
+  // 2^11 x's in a formula is within the limits, but not a thousand times in one box
+  defs = '';
+  for (let k = 0; k < 11; k++) defs += `\\newcommand{\\m${names[k]}}{\\m${names[k + 1]}\\m${names[k + 1]}}`;
+  const doubling = collectMacros([box(`$${defs}\\newcommand{\\ml}{x}$`)]);
+  assert.doesNotMatch(toXML(latex('\\ma', false, { macros: doubling })), /wb-err/);
+  t = Date.now();
+  const many = parseRich(Array(1000).fill('$\\ma$').join(' '), doubling);
+  const count = (n) => (typeof n === 'string' ? 1 : 1 + n.c.reduce((s, c) => s + count(c), 0));
+  assert.ok(Date.now() - t < 200, 'fast');
+  assert.ok(many.reduce((s, x) => s + (x.math ? count(x.math) : 0), 0) < 50000, 'bounded');
+  assert.match(toXML(many.at(-1).math), /wb-err/);
+});
+
 test('macros: which a text box uses, for knowing when to draw it again', () => {
   const macros = collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}} \\newcommand{\\Rn}{\\R^n} \\newcommand{\\C}{\\mathbb{C}}$')]);
   assert.equal(macrosUsed('$\\Rn$', macros), 'R=0:\\mathbb{R}\nRn=0:\\R^n', 'through other macros too');
@@ -201,4 +228,21 @@ test('macros: which a text box uses, for knowing when to draw it again', () => {
   assert.notEqual(macrosUsed('$\\Rn$', macros), macrosUsed('$\\Rn$', after));
   assert.equal(macrosUsed('$\\C$', macros), macrosUsed('$\\C$', after));
   assert.ok(!sameMacros(macros, after) && sameMacros(macros, collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}}\\newcommand{\\Rn}{\\R^n}\\newcommand{\\C}{\\mathbb{C}}$')])));
+});
+
+test('macros: the boxes a part of the board must carry to look the same elsewhere', () => {
+  const R = { kind: 'text', id: 'r', z: 1, text: '$\\newcommand{\\R}{\\mathbb{R}}$' };
+  const Rn = { kind: 'text', id: 'n', z: 2, text: 'and $\\newcommand{\\Rn}{\\R^n}$ more' };
+  const old = { kind: 'text', id: 'o', z: 0, text: '$\\newcommand{\\C}{\\mathbf{C}}$' };
+  const C = { kind: 'text', id: 'c', z: 3, text: '$\\renewcommand{\\C}{\\mathbb{C}}$' };
+  const unused = { kind: 'text', id: 'u', z: 4, text: '$\\newcommand{\\Q}{\\mathbb{Q}}$' };
+  const use = { kind: 'text', id: 'x', z: 5, text: '$x \\in \\Rn, z \\in \\C$' };
+  const stroke = { kind: 'stroke', id: 's', z: 6 };
+  const all = [use, unused, C, old, Rn, R, stroke];
+  assert.deepEqual(definingBoxes([use, stroke], all).map((it) => it.id), ['r', 'n', 'c'], 'through other macros, the winning ones, bottom to top');
+  assert.deepEqual(definingBoxes([use, R], all).map((it) => it.id), ['n', 'c'], 'not those already carried');
+  assert.deepEqual(definingBoxes([stroke, unused], all), []);
+  const carried = [...definingBoxes([use], all), use];
+  assert.ok(sameLook([use], collectMacros(all), collectMacros(carried)), 'carried, it looks the same');
+  assert.ok(!sameLook([use], collectMacros(all), collectMacros([use])), 'alone, it does not');
 });

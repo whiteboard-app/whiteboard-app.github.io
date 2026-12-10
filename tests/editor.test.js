@@ -771,3 +771,23 @@ test('a turned item counts by its turned box', () => {
   assert.deepEqual(ed.board.beyond('y', 80), []);
   assert.deepEqual(ed.board.beyond('y', 59.9).map((it) => it.id), [pic.id]);
 });
+
+test('copied text takes the definitions of the macros it uses to another board, not onto its own', () => {
+  const def = makeText({ x: 500, y: 500, text: '$\\newcommand{\\R}{\\mathbb{R}}$', size: 16, color: '#000000', w: 100, h: 20, z: 1 });
+  const use = makeText({ x: 10, y: 10, text: '$x \\in \\R$', size: 16, color: '#000000', w: 100, h: 20, z: 2 });
+  const ed = setup([def, use]);
+  ed.setSelection([use.id]);
+  ed.copy();
+  ed.paste();
+  assert.equal(ed.board.size, 3, 'on its own board, only the copy');
+  ed.setBoard(new Board([]));
+  ed.paste();
+  const texts = ed.board.all().map((it) => it.text);
+  assert.deepEqual(texts, [def.text, use.text], 'on another, the definition too, below it');
+  assert.equal(ed.selection.size, 2);
+  const [d2, u2] = ed.board.all();
+  assert.deepEqual([u2.x - d2.x, u2.y - d2.y], [use.x - def.x, use.y - def.y], 'where they were to each other');
+  ed.setBoard(new Board([makeText({ x: 0, y: 0, text: '$\\newcommand{\\R}{\\mathbb{R}}$', size: 16, color: '#000000', w: 100, h: 20, z: 1 })]));
+  ed.paste();
+  assert.equal(ed.board.size, 2, 'nor onto a board that defines it the same');
+});

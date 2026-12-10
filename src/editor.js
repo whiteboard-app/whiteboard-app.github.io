@@ -12,6 +12,7 @@ import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, transformI
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
+import { collectMacros, definingBoxes, sameLook } from './math.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -71,6 +72,9 @@ export class Editor {
     this.lasers = [];
     /** @type {Item[] | null} */
     this.clipboard = null;
+    /** the text boxes that define the macros the copied text uses (math.js's definingBoxes),
+     *  and those macros: pasted with it where the board it goes on does not have them */
+    this.clipboardDefs = { boxes: [], macros: new Map() };
     this.pasteCount = 0;
     /** @type {Set<(kind: string, data?: any) => void>} */
     this.listeners = new Set();
@@ -799,6 +803,8 @@ export class Editor {
   copy() {
     if (!this.selection.size) return false;
     this.clipboard = this.#selected();
+    const boxes = definingBoxes(this.clipboard, this.board.items.values());
+    this.clipboardDefs = { boxes, macros: collectMacros([...boxes, ...this.clipboard]) };
     this.pasteCount = 0;
     return true;
   }
@@ -822,7 +828,13 @@ export class Editor {
       dx = cx - (b[0] + b[2]) / 2;
       dy = cy - (b[1] + b[3]) / 2;
     }
-    const copies = this.#copies(items, dx, dy);
+    let copies = this.#copies(items, dx, dy);
+    // the definitions the copied text uses come too, unless this board already gives it the
+    // same look (as when it is pasted on the board it was copied from)
+    const { boxes, macros } = this.clipboardDefs;
+    if (items === this.clipboard && boxes.length && !sameLook(items, macros, collectMacros([...this.board.items.values(), ...copies]))) {
+      copies = this.#copies([...boxes, ...items].sort((a, b) => a.z - b.z), dx, dy);
+    }
     this.board.commit([], copies);
     this.setTool('lasso');
     this.setSelection(copies.map((c) => c.id));

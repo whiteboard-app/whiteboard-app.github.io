@@ -50,10 +50,18 @@ const rgb = (hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => num(c / 255, 3)).join(' ');
 };
 
-/** How many points a board unit is on a page `w` × `h` units: 0.75 (a CSS pixel), unless the page would be too big or too small. */
+/**
+ * How many points a board unit is on a page `w` × `h` units, across and down: 0.75 (a CSS
+ * pixel), unless the page would be too big or too small. A page too long and thin for both
+ * limits has each side kept within them, and is drawn stretched.
+ * @returns {[number, number]}
+ */
 export function pageScale(w, h) {
-  const big = Math.max(w, h, 1e-9), small = Math.max(Math.min(w, h), 1e-9);
-  return Math.min(Math.max(PT_PER_PX, MIN_PT / small), MAX_PT / big);
+  w = Math.max(w, 1e-9);
+  h = Math.max(h, 1e-9);
+  const f = Math.min(Math.max(PT_PER_PX, MIN_PT / Math.min(w, h)), MAX_PT / Math.max(w, h));
+  const side = (v) => Math.max(MIN_PT, Math.min(MAX_PT, v * f)) / v;
+  return [side(w), side(h)];
 }
 
 /**
@@ -246,8 +254,8 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
 
   const kids = [];
   for (const page of pages) {
-    const f = pageScale(page.w, page.h);
-    const pw = num(page.w * f), ph = num(page.h * f);
+    const [fx, fy] = pageScale(page.w, page.h);
+    const pw = num(page.w * fx), ph = num(page.h * fy);
     const used = new Set();
     let highlight = false;
     const draw = (img, x, y, w, h, rot) => {
@@ -256,7 +264,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
       return `q ${imageMatrix(x, y, w, h, rot)} cm /${o.name} Do Q`;
     };
     // board units, y down, the page's top-left corner at its origin
-    const ops = ['q', `${num(f, 6)} 0 0 ${num(-f, 6)} ${num(-page.x * f, 4)} ${num((page.y + page.h) * f, 4)} cm`, '1 J 1 j'];
+    const ops = ['q', `${num(fx, 6)} 0 0 ${num(-fy, 6)} ${num(-page.x * fx, 4)} ${num((page.y + page.h) * fy, 4)} cm`, '1 J 1 j'];
     ops.push(`${rgb(look.fill)} rg ${num(page.x)} ${num(page.y)} ${num(page.w)} ${num(page.h)} re f`);
     for (const it of ordered) {
       if (!drawnOn(it, page)) continue;

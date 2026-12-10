@@ -74,12 +74,19 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
-  `toSVG`'s `macros`). Expansion is limited (`MAX_EXPANSION_DEPTH`, `MAX_EXPANDED`; past them
-  the formula is an error), since boards are untrusted. `render.js` keys a box's images by
+  `toSVG`'s `macros`). Expansion is limited (`MAX_EXPANSION_DEPTH`, and `MAX_EXPANDED`
+  tokens and characters of `\text` made, shared by all the formulas of a text box; past them
+  the formula is an error), since boards are untrusted. `latex`, `parseRich` and `macrosUsed`
+  never throw: one text box must never stop a board from opening or drawing. `render.js` keys a box's images by
   the definitions it uses (`macrosUsed`), so a changed definition redraws only those boxes.
   Committing a text box that changes the definitions re-measures the boxes that look
   different, in the same step (`commitTextBox` in ui.js); undo, peers and files leave sizes
-  as they are. Files, sharing and merging know nothing of macros: they are text.
+  as they are. Files, sharing and merging know nothing of macros: they are text. A part of a
+  board taken elsewhere (copied, or a selection saved as .svg) carries the boxes that define
+  the macros its text uses (`definingBoxes`), as items like any other; a paste leaves them
+  out where the board already gives the text the same look (`sameLook`). Pictures of a
+  selection (.png, .pdf, copied as a picture) are drawn with the board's macros, and hold
+  only the selection.
 - Items are drawn in `drawOrder` (board.js) — the stacking order (z), except that between
   two pictures highlighter goes under ink and text — on the board and in the .svg alike.
   `Editor.restack` moves the selection to the front / back or one step past what it overlaps.
@@ -107,8 +114,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   the .svg as outlines with `<text>` names. The slides are `slides(items)`: by `order`, then
   z, then id; moving one is `reorder` (all numbered again) as one commit. A frame's name is
   hit with `labelAt` (an estimated width); dragged, it moves the frame and what lies wholly
-  in it (`contents`). The lasso takes a frame only wholly inside it. Presenting (ui.js) fits
-  `slideCamera` between the controls, full screen; following needs nothing more.
+  in it (`contents`). Names are cut to the frame's width by halving (`cutName`, kept per name
+  and width in render.js), and not shown on a frame too small on the screen (`labelShown`).
+  The lasso takes a frame only wholly inside it. Presenting (ui.js) fits `slideCamera`
+  between the controls, full screen; following needs nothing more. If the slide shown goes,
+  the show goes to the one in its place (`slideAfter`), or ends when there are none.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
@@ -134,7 +144,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (`textPixels`, `labelPixels`). With frames, `pdfPages` gives one page per slide in
   `slides()` order, the frame's rectangle exactly (what is outside is cut off, frames not
   drawn), and the slides' names as bookmarks; else one page of `boardBox`. A board unit is
-  0.75 pt (a CSS pixel), less on a page over 200 inches. A selection is always one page.
+  0.75 pt (a CSS pixel), less on a page over 200 inches, more on one under 3 pt (a page too
+  long and thin for both is stretched). A selection is always one page.
 
 ## Sharing
 

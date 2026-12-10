@@ -243,7 +243,9 @@ export function tokenize(s) {
 // Expansion is TeX's: a macro's arguments are balanced {groups} or single tokens, and what it
 // expands to is expanded again. A board is untrusted, so expansion stops, and the formula is
 // shown as an error, past MAX_EXPANSION_DEPTH nested expansions or MAX_EXPANDED tokens made:
-// a macro that calls itself ends there.
+// a macro that calls itself ends there. The characters of the text a macro puts into \text{…}
+// count too, and the formulas of one text box share the budget, so that a box can never grow
+// past it however its macros nest.
 
 export const MAX_EXPANSION_DEPTH = 32;
 export const MAX_EXPANDED = 20000;
@@ -370,6 +372,10 @@ function definitions(ts) {
   return { defs: out, only: only && out.length > 0 };
 }
 
+/** The text boxes among `items` that may define macros, in stacking order (z, then id). */
+const defining = (items) => [...items].filter((it) => it.kind === 'text' && /\\(re)?newcommand/.test(it.text))
+  .sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
 /**
  * The macros defined on a board: its text boxes' definitions, in stacking order (z, then id),
  * a later one of a name winning.
@@ -377,10 +383,8 @@ function definitions(ts) {
  * @returns {Map<string, {n: number, body: object[], sig: string}>}
  */
 export function collectMacros(items) {
-  const boxes = [...items].filter((it) => it.kind === 'text' && /\\(re)?newcommand/.test(it.text))
-    .sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const out = new Map();
-  for (const it of boxes) {
+  for (const it of defining(items)) {
     for (const seg of splitRich(it.text)) {
       if (!('src' in seg)) continue;
       for (const d of definitions(tokenize(seg.src)).defs) if (!d.err) out.set(d.name, { n: d.n, body: d.body, sig: d.sig });
@@ -397,11 +401,15 @@ export function sameMacros(a, b) {
   return true;
 }
 
+/** What a token costs of the budget: one, and the characters of its text. */
+const cost = (t) => 1 + (t.text?.length ?? 0);
+
 /**
  * A formula's tokens with the macros expanded, and the definitions in it made `def` tokens.
- * The names of the macros used go into `used`. Throws TooBig past the limits.
+ * The names of the macros used go into `used`; what is made is taken from `budget.left`
+ * (shared by the formulas of a text box). Throws TooBig past the limits.
  */
-function expand(tokens, macros, used) {
+function expand(tokens, macros, used, budget = { left: MAX_EXPANDED }) {
   const frames = [{ t: tokens, i: 0, depth: 0 }];
   const top = () => {
     while (frames.length && frames[frames.length - 1].i >= frames[frames.length - 1].t.length) frames.pop();
@@ -413,7 +421,7 @@ function expand(tokens, macros, used) {
     next: () => { const f = top(); if (!f) return undefined; depth = f.depth; return f.t[f.i++]; },
   };
   const out = [];
-  let made = 0;
+  const spend = (n) => { if ((budget.left -= n) < 0) throw new TooBig(); };
   /** A macro's argument: a {group}'s tokens, or one token. */
   const arg = () => {
     spaces(r);
@@ -443,14 +451,18 @@ function expand(tokens, macros, used) {
     if (d > MAX_EXPANSION_DEPTH) throw new TooBig();
     const args = [];
     for (let k = 0; k < m.n; k++) args.push(arg());
+    spend(1);
     const body = [];
+    const srcs = [];
+    const src = (k) => (srcs[k] ??= detokenize(args[k - 1]));
     for (const x of m.body) {
-      if (x.param !== undefined) for (const a of args[x.param - 1]) body.push(a);
-      else if (x.params) body.push({ text: x.text.replace(/#([1-9])/g, (_, k) => detokenize(args[k - 1])), cmd: x.cmd });
-      else body.push(x);
+      if (x.param !== undefined) for (const a of args[x.param - 1]) { spend(cost(a)); body.push(a); }
+      else if (x.params) {
+        // its length counted before it is made
+        spend(1 + x.text.replace(/#[1-9]/g, '').length + [...x.text.matchAll(/#([1-9])/g)].reduce((n, [, k]) => n + src(k).length, 0));
+        body.push({ text: x.text.replace(/#([1-9])/g, (_, k) => src(k)), cmd: x.cmd });
+      } else { spend(cost(x)); body.push(x); }
     }
-    made += body.length + 1;
-    if (made > MAX_EXPANDED) throw new TooBig();
     if (body.length) frames.push({ t: body, i: 0, depth: d });
   }
   return out;
@@ -461,13 +473,50 @@ function expand(tokens, macros, used) {
  * string: the same as long as the box is drawn the same.
  */
 export function macrosUsed(text, macros) {
-  if (!macros?.size || !text.includes('\\')) return '';
+  return [...usedNames(text, macros)].sort().map((n) => `${n}=${macros.get(n).sig}`).join('\n');
+}
+
+/** The names of the macros a text box uses, directly or through others. */
+function usedNames(text, macros) {
   const used = new Set();
+  if (!macros?.size || !text.includes('\\')) return used;
+  const budget = { left: MAX_EXPANDED };
   for (const seg of splitRich(text)) {
     if (!('src' in seg)) continue;
-    try { expand(tokenize(seg.src), macros, used); } catch (e) { if (!(e instanceof TooBig)) throw e; }
+    // past the limits (or anything else going wrong) the box is drawn as an error: what it
+    // used until then is what it depends on
+    try { expand(tokenize(seg.src), macros, used, budget); } catch { /* as above */ }
   }
-  return [...used].sort().map((n) => `${n}=${macros.get(n).sig}`).join('\n');
+  return used;
+}
+
+/**
+ * The text boxes of a board (`all`) that define the macros the text boxes among `items` use,
+ * directly or through other macros, and that are not among `items` themselves: what a part of
+ * the board must carry (a selection saved as a file, or copied) to look the same elsewhere.
+ * For each name, the box whose definition wins. Bottom to top.
+ */
+export function definingBoxes(items, all) {
+  all = [...all];
+  const macros = collectMacros(all);
+  const used = new Set();
+  for (const it of items) if (it.kind === 'text') for (const n of usedNames(it.text, macros)) used.add(n);
+  if (!used.size) return [];
+  const winner = new Map();
+  for (const it of defining(all)) {
+    for (const seg of splitRich(it.text)) {
+      if (!('src' in seg)) continue;
+      for (const d of definitions(tokenize(seg.src)).defs) if (!d.err && used.has(d.name)) winner.set(d.name, it);
+    }
+  }
+  const ids = new Set(items.map((it) => it.id));
+  const need = new Set(winner.values());
+  return defining(all).filter((it) => need.has(it) && !ids.has(it.id));
+}
+
+/** Whether the text boxes among `items` look the same with macros `a` as with `b`. */
+export function sameLook(items, a, b) {
+  return items.every((it) => it.kind !== 'text' || macrosUsed(it.text, a) === macrosUsed(it.text, b));
 }
 
 // ---- parser --------------------------------------------------------------------
@@ -742,29 +791,38 @@ function clean(n) {
   return out;
 }
 
+/** A formula shown as its source, marked as an error. */
+function failed(src, display) {
+  const math = el('math', [el('mtext', [src], { class: 'wb-err' })]);
+  if (display) math.a = { display: 'block' };
+  return math;
+}
+
 /**
- * LaTeX maths as a MathML tree.
+ * LaTeX maths as a MathML tree. It never throws: past the limits, the formula is its source,
+ * marked as an error.
  * @param {string} src
  * @param {boolean} display  displayed ($$…$$) rather than inline
- * @param {{macros?: Map<string, object>, quiet?: boolean}} [opts]  the board's macros
- *   (collectMacros); `quiet`: definitions are shown (grey) rather than drawn as nothing
+ * @param {{macros?: Map<string, object>, quiet?: boolean, budget?: {left: number}}} [opts]
+ *   the board's macros (collectMacros); `quiet`: definitions are shown (grey) rather than
+ *   drawn as nothing; `budget`: what expansion may still make (shared by a text box's formulas)
  * @returns {Node}
  */
-export function latex(src, display = false, { macros = null, quiet = false } = {}) {
-  let c = [];
+export function latex(src, display = false, { macros = null, quiet = false, budget = { left: MAX_EXPANDED } } = {}) {
   try {
-    const p = new Parser(expand(tokenize(src), macros), display, quiet);
+    const c = [];
+    const p = new Parser(expand(tokenize(src), macros, null, budget), display, quiet);
     while (p.i < p.t.length) {
       c.push(...p.seq());
       if (p.i < p.t.length) p.i++; // a stray closing brace or \right
     }
-  } catch (e) {
-    if (!(e instanceof TooDeep) && !(e instanceof TooBig)) throw e;
-    c = [el('mtext', [src], { class: 'wb-err' })];
+    const math = el('math', [row(c.length ? c : [el('mrow')])].map(clean));
+    if (display) math.a = { display: 'block' };
+    return math;
+  } catch {
+    // TooDeep, TooBig, or anything else (a string too long…): one formula never stops a board
+    return failed(src, display);
   }
-  const math = el('math', [row(c.length ? c : [el('mrow')])].map(clean));
-  if (display) math.a = { display: 'block' };
-  return math;
 }
 
 /**
@@ -773,9 +831,15 @@ export function latex(src, display = false, { macros = null, quiet = false } = {
  * @returns {({text: string} | {math: Node, display: boolean, src: string})[]}
  */
 export function parseRich(src, macros = null) {
-  const segs = splitRich(src);
-  const quiet = segs.some((s) => 'src' in s) && segs.every((s) => ('src' in s ? definitions(tokenize(s.src)).only : !s.text.trim()));
-  return segs.map((s) => ('src' in s ? { math: latex(s.src, s.display, { macros, quiet }), display: s.display, src: s.src } : s));
+  try {
+    const segs = splitRich(src);
+    const quiet = segs.some((s) => 'src' in s) && segs.every((s) => ('src' in s ? definitions(tokenize(s.src)).only : !s.text.trim()));
+    const budget = { left: MAX_EXPANDED };
+    return segs.map((s) => ('src' in s ? { math: latex(s.src, s.display, { macros, quiet, budget }), display: s.display, src: s.src } : s));
+  } catch {
+    // never thrown by the above as it is; but a box must never stop a board from opening
+    return [{ math: failed(src, false), display: false, src }];
+  }
 }
 
 /** A text box's text cut into plain text and maths: {text} and {src, display}. */

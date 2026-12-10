@@ -19,7 +19,15 @@ export function buildContent(doc, text, macros = null) {
     for (const c of n.c) e.append(build(c));
     return e;
   };
-  for (const seg of parseRich(text, macros)) frag.append('text' in seg ? doc.createTextNode(seg.text) : build(seg.math));
+  try {
+    for (const seg of parseRich(text, macros)) frag.append('text' in seg ? doc.createTextNode(seg.text) : build(seg.math));
+  } catch {
+    // parseRich does not throw; but should anything, the box is its text, marked
+    const err = doc.createElement('span');
+    err.className = 'wb-err';
+    err.append(doc.createTextNode(text));
+    frag.replaceChildren(err);
+  }
   return frag;
 }
 

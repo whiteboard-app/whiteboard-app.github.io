@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Board, makeFrame, makeStroke, makeText, makeImage, makeItem, plain, transformItem, drawOrder, MAX_FRAME_SIZE } from '../src/board.js';
-import { slides, nextOrder, defaultName, cleanName, reorder, step, contents, labelBox, labelAt, slideCamera, slideIn, inFrame } from '../src/frames.js';
+import { slides, nextOrder, defaultName, cleanName, reorder, step, slideAfter, contents, labelBox, labelAt, labelShown, cutName, slideCamera, slideIn, inFrame } from '../src/frames.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
 import { Replica, checkItem } from '../src/sync.js';
 import { merge3, fingerprint } from '../src/merge.js';
@@ -98,6 +98,15 @@ test('stepping through slides stays within them', () => {
   assert.equal(step(0, 0, 'next'), -1);
 });
 
+test('when the slide shown goes, the show goes to the one in its place, or ends', () => {
+  const list = ['a', 'b', 'c'].map((id) => ({ id }));
+  assert.equal(slideAfter(list, 'b', 1), 1, 'still there');
+  assert.equal(slideAfter(list, 'b', 2), 1, 'moved in the list');
+  assert.equal(slideAfter(list, 'x', 1), 1, 'gone: the next, now in its place');
+  assert.equal(slideAfter(list, 'x', 3), 2, 'gone as the last: the last');
+  assert.equal(slideAfter([], 'x', 0), -1, 'none left');
+});
+
 test('what a frame holds is what lies wholly inside it', () => {
   const f = frame(0, 0, 100, 100, 'A', 1);
   const inside = pen(10, 10), across = pen(90, 50, 30), out = pen(200, 200);
@@ -116,6 +125,22 @@ test('a frame\'s name is above its corner, the same size on the screen at any zo
   // no wider than the frame
   const thin = frame(0, 0, 50, 50, 'a very long name indeed, longer than the frame', 1);
   assert.ok(labelBox(thin, 1)[2] <= 50);
+});
+
+test('a long name is cut to the room it has, with few measurements; a tiny frame shows none', () => {
+  let calls = 0;
+  const width = (s) => { calls++; return [...s].length * 7; };
+  assert.equal(cutName('Slide 1', 100, width), 'Slide 1');
+  calls = 0;
+  const cut = cutName('W'.repeat(2000), 100, width);
+  assert.equal(cut, `${'W'.repeat(13)}…`, 'the longest start that fits');
+  assert.ok(calls < 20, `${calls} measurements`);
+  assert.equal(cutName('WWW', 1, width), 'W…', 'at least a character');
+  assert.equal(cutName('ab😀cdef', 4 * 7, (s) => s.length * 7), 'ab…', 'never half of a pair');
+  const f = makeFrame({ x: 0, y: 0, w: 100, h: 50, name: 'A', order: 1, z: 1 });
+  assert.ok(labelShown(f, 1) && !labelShown(f, 0.1));
+  assert.equal(labelAt([f], 1, -5, 1), f);
+  assert.equal(labelAt([f], 1, -50, 0.1), null, 'nor caught there');
 });
 
 test('a slide is shown as big as it fits, between the controls', () => {
