@@ -3,7 +3,7 @@
 
 import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
-import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
+import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
@@ -64,7 +64,7 @@ let connects = 0;
 let transport = null;
 /** the others on this board: where their pointer is, in what colour */
 const peerViews = new Map();
-/** their laser trails, by `${peer}/${trail}` (the trails themselves are in editor.lasers) */
+/** their laser trails, by `${peer}/${trail}` (the trails themselves, with their `peer`, are in editor.lasers) */
 const remoteTrails = new Map();
 /** who presents (follow.js) */
 const presenters = new Presenters();
@@ -128,8 +128,9 @@ async function flush() {
   const removed = [], records = [];
   for (const [id, it] of batch) {
     if (it) records.push({ ...plain(it), v: replica.version(id) ?? [0, ''] });
-    // a shared board remembers what was deleted, so that an old copy cannot bring it back
-    else if (meta.share && replica.tombs.has(id)) records.push({ id, del: true, v: replica.tombs.get(id) });
+    // a shared board (or one shared before: it may be again) remembers what was deleted, so
+    // that an old copy cannot bring it back
+    else if ((meta.share || meta.shared) && replica.tombs.has(id)) records.push({ id, del: true, v: replica.tombs.get(id) });
     else removed.push(id);
   }
   dirty.clear();
@@ -535,6 +536,7 @@ async function shareChanged(e) {
   const m = await store.getBoard(id);
   if (!m || meta?.id !== id) return;
   if (m.share) meta.share = m.share; else delete meta.share;
+  if (m.shared) meta.shared = true;
   await connect();
 }
 
@@ -708,6 +710,7 @@ async function stopSharing() {
     : 'Stop sharing in this browser? Its copy stays here; the others keep theirs, and can go on with the link they have.';
   if (!confirm(q)) return;
   delete meta.share;
+  meta.shared = true; // its deletions are still remembered (flush)
   editor.board.readOnly = false;
   await saveShare(meta);
   await connect();
@@ -762,13 +765,19 @@ function onAwareness(peer, aw) {
   v.busy = busy;
   peerViews.set(peer, v);
   if (was !== busy) updatePeople();
-  const l = aw.l;
-  if (l && typeof l.id === 'string' && Array.isArray(l.p) && l.p.length <= 40000 && l.p.every((x) => typeof x === 'number' && Number.isFinite(x))) {
-    const key = `${peer}/${l.id.slice(0, 20)}`;
+  const l = aw.l && typeof aw.l === 'object' && typeof aw.l.id === 'string' ? aw.l : null;
+  const key = l ? `${peer}/${l.id.slice(0, 20)}` : null;
+  // a trail of theirs this message does not go on with has ended (its end may have been lost)
+  for (const [k, t] of remoteTrails) if (t.peer === peer && k !== key) { t.end ??= performance.now(); remoteTrails.delete(k); }
+  if (l) {
     let t = remoteTrails.get(key);
-    if (!t) { t = { pts: [], end: null, color: v.color }; remoteTrails.set(key, t); editor.lasers.push(t); }
-    t.pts = l.p;
-    if (l.end) { t.end = performance.now(); remoteTrails.delete(key); }
+    // (its last points only: a trail is not longer than that here)
+    const p = Array.isArray(l.p) && l.p.length % 2 === 0 ? l.p.slice(-2 * LASER_POINTS) : null;
+    if (p?.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+      if (!t) { t = { pts: [], end: null, color: v.color, peer }; remoteTrails.set(key, t); editor.lasers.push(t); }
+      t.pts = p;
+    }
+    if (l.end && t) { t.end = performance.now(); remoteTrails.delete(key); }
   }
   renderer.peers = peerViews;
   renderer.request();
@@ -781,7 +790,7 @@ function prunePeers() {
     if (!here.has(id)) peerViews.delete(id);
     else { v.color = colorFor(id); v.ink = textOn(v.color); } // a new colour, perhaps
   }
-  for (const [key, t] of remoteTrails) if (!here.has(key.split('/')[0])) { t.end ??= performance.now(); remoteTrails.delete(key); }
+  for (const [key, t] of remoteTrails) if (!here.has(t.peer)) { t.end ??= performance.now(); remoteTrails.delete(key); }
   presenters.keepOnly(here);
   updateFollow();
   renderer.request();

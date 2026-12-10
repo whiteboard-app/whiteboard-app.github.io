@@ -168,11 +168,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `pw=<check>`, and a key from the password by PBKDF2, salted with the board id), the ECDSA
   P-256 public key `pub`, and in an edit link its private part `edit`. Opening a link keeps
   them with the board (`meta.share`) and takes them out of the address.
-- Every frame is encrypted (`session.js`); those that change the board are signed, and
-  peers take changes only from signed frames, so a view link cannot edit. Big frames go in
-  pieces under the relay's 1 MiB limit.
+- Every frame is encrypted (`session.js`); an editor signs every frame it sends, and peers
+  take changes only from signed frames, so a view link cannot edit, nor speak in an editor's
+  name (unsigned frames under the id of a peer that has signed are dropped). A frame seen
+  before (its IV) is dropped. Big frames go in pieces under the relay's 1 MiB limit; pieces
+  are kept, unchecked, for at most 16 frames, 128 MiB and 2 minutes from a frame's first.
+  Hellos are answered at most once in 2 s (to all who asked), a picture at most once in 10 s.
 - Merging (`sync.js`): last writer wins per item, by Lamport stamps `[counter, peer]`;
-  deletions are kept as tombstones (`{id, v, del: true}` rows in `items`). Remote changes
+  deletions are kept as tombstones (`{id, v, del: true}` rows in `items`), also once sharing
+  has stopped (`meta.shared`), so that joining again does not bring them back. Remote changes
   come in through `Board.applyRemote`, outside the undo history.
 - Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not.
 - Pictures are asked for by hash (`need` / `asset`) and checked against it.

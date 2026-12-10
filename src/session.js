@@ -4,7 +4,8 @@
 // Messages (JSON, then encrypted with the board's key):
 //   hello  {name, color, entries, title}      I have come: here is all I have (nothing if I
 //                                             may not edit)
-//   state  {to, name, color, entries, title}  the answer to a hello: all I have
+//   state  {to, name, color, entries, title}  the answer to a hello: all I have (`to`: who
+//                                             asked, a list of them, or '*': everyone)
 //   ops    {entries, title?}           I changed this
 // (`title`: the board's name, [name, version], merged like an item)
 //   aw     {name, color, aw}    where I am and what I point at (cursor, laser), what my
@@ -17,9 +18,11 @@
 //   asset  {id, type, data}     a picture (base64); checked against its id, the SHA-256
 //
 // On the wire a message is one frame: [0] + encrypted, or [1] + 64-byte signature + encrypted
-// (signed with the board's private key: hello, state and ops from someone who may edit), or a
-// piece of a larger frame: [2] + 8-byte id + index (2 bytes) + count (2 bytes) + bytes. Entries
-// are taken only from signed frames, when the board has a public key: a view link cannot edit.
+// (signed with the board's private key: every frame from someone who may edit), or a piece of a
+// larger frame: [2] + 8-byte id + index (2 bytes) + count (2 bytes) + bytes. Entries are taken
+// only from signed frames, when the board has a public key: a view link cannot edit. Nor can it
+// speak for an editor: once a peer has signed, frames in its name that are not signed are
+// dropped (its name, its pointer, its bye). A frame seen before (its IV) is dropped too.
 //
 // Pure apart from Web Crypto, tested headless with a relay made of arrays.
 
@@ -31,10 +34,13 @@ import { readColor } from './people.js';
 const PIECE = 192 * 1024;
 const MAX_FRAME = 64 * 1024 * 1024;
 const QUIET_MS = 30000; // a peer not heard from for this long has gone
-const STALE_MS = 120000; // pieces of a frame that never completes are dropped after this
-const MAX_PENDING = 16; // frames coming in pieces at a time; more wait for these to finish
+const STALE_MS = 120000; // a frame coming in pieces that has not completed this long after its first is dropped
+const MAX_PENDING = 16; // frames coming in pieces at a time
+const MAX_BUFFERED = 2 * MAX_FRAME; // bytes kept in pieces at a time
 const RETRY_MS = 30000; // a picture that has not come is asked for again after this
-const ANSWER_MS = 2000; // a peer's hello is answered at most once in this time
+const ANSWER_MS = 2000; // hellos are answered (all at once) at most once in this time
+const GIVEN_MS = 10000; // a picture sent (by anyone) is not sent again for this long
+const MAX_SEEN = 4096; // frames remembered (by their IV), so that one sent again is dropped
 const MAX_KNOWN = 1000; // peers whose right to edit is remembered
 const te = new TextEncoder(), td = new TextDecoder();
 
@@ -87,8 +93,14 @@ export class Session {
     this.pieces = new Map();
     /** @type {Map<string, number>} pictures asked for, and when */
     this.wanted = new Map();
-    /** @type {Map<string, number>} when a peer's hello was last answered */
-    this.answered = new Map();
+    this.answered = -Infinity; // when hellos were last answered
+    /** @type {Set<string>} who said hello since, and waits for an answer */
+    this.asking = new Set();
+    /** @type {Map<string, number>} pictures sent lately (by this browser or another), and when */
+    this.given = new Map();
+    /** @type {Set<string>} the IVs of frames read lately */
+    this.seen = new Set();
+    this.buffered = 0; // bytes in this.pieces
     /**
      * @type {Map<string, 'edit' | 'view'>} who may edit, as far as is known: 'edit' once a
      * signed frame of theirs is verified (and then for good: an unsigned hello in their name
@@ -96,7 +108,7 @@ export class Session {
      * so that a viewer heard of again is still one.
      */
     this.known = new Map();
-    this.later = new Map(); // answers put off (timers)
+    this.later = 0; // the answer put off (a timer)
     this.out = Promise.resolve();
     this.in = Promise.resolve();
     this.readable = 0; // messages read: if none ever is, the key (password) is wrong
@@ -112,7 +124,7 @@ export class Session {
 
   /** Say hello (again, after the relay connection came back): everyone answers with all they have. */
   start() {
-    const hello = this.#send({ t: 'hello', ...this.#me(), ...this.#all() }, true);
+    const hello = this.#send({ t: 'hello', ...this.#me(), ...this.#all() });
     this.#askAgain(0); // (after the relay came back) what did not come before
     return hello;
   }
@@ -124,10 +136,10 @@ export class Session {
   #all() { return this.canWrite ? { entries: this.o.snapshot(), title: this.o.title?.() ?? null } : { entries: [] }; }
 
   /** Changes made here. */
-  changed(entries) { if (entries.length && this.canWrite) return this.#send({ t: 'ops', entries }, true); }
+  changed(entries) { if (entries.length && this.canWrite) return this.#send({ t: 'ops', entries }); }
 
   /** The board was renamed here. */
-  renamed() { if (this.canWrite) return this.#send({ t: 'ops', entries: [], title: this.o.title?.() ?? null }, true); }
+  renamed() { if (this.canWrite) return this.#send({ t: 'ops', entries: [], title: this.o.title?.() ?? null }); }
 
   /** This browser's name or colour changed. */
   setName(name, color = this.color) { this.name = name; this.color = readColor(color); return this.aware(null); }
@@ -140,7 +152,7 @@ export class Session {
   }
 
   /** Where this browser's pointer is, what it points at. */
-  aware(aw) { return this.#send({ t: 'aw', ...this.#me(), aw }, false); }
+  aware(aw) { return this.#send({ t: 'aw', ...this.#me(), aw }); }
 
   /** Ask for pictures this browser does not have (again, if asked long enough ago). */
   want(ids) {
@@ -153,7 +165,7 @@ export class Session {
     const t = this.now();
     for (const id of ids) this.wanted.set(id, t);
     let sent;
-    for (let i = 0; i < ids.length; i += 100) sent = this.#send({ t: 'need', ids: ids.slice(i, i + 100) }, false);
+    for (let i = 0; i < ids.length; i += 100) sent = this.#send({ t: 'need', ids: ids.slice(i, i + 100) });
     return sent;
   }
 
@@ -169,7 +181,7 @@ export class Session {
     let gone = false;
     for (const [id, p] of this.peers) if (t - p.seen > QUIET_MS) { this.peers.delete(id); gone = true; }
     if (gone) this.o.onPeers?.(this.peers);
-    for (const [id, at] of this.answered) if (t - at >= ANSWER_MS) this.answered.delete(id);
+    for (const [id, at] of this.given) if (t - at >= GIVEN_MS) this.given.delete(id);
     this.#sweep();
     if (this.peers.size) this.#askAgain(RETRY_MS);
   }
@@ -179,21 +191,21 @@ export class Session {
     // at once: a frame still arriving, or being read, must not reach the board opened next
     this.closing = true;
     this.o.transport.onmessage = null;
-    for (const timer of this.later.values()) clearTimeout(timer);
-    this.later.clear();
-    await this.#send({ t: 'bye' }, false);
+    clearTimeout(this.later);
+    await this.#send({ t: 'bye' });
     await this.out;
     this.closed = true;
   }
 
   // ---- sending -------------------------------------------------------------------
 
-  #send(msg, signed) {
+  #send(msg) {
     if (this.closed) return this.out;
     this.out = this.out.then(async () => {
       const plain = te.encode(JSON.stringify({ ...msg, from: this.peer }));
       const payload = this.o.key ? await encrypt(this.o.key, plain) : plain;
-      const frame = signed && this.o.signer
+      // an editor signs everything, so that no one can speak in its name
+      const frame = this.o.signer
         ? concat([1], await sign(this.o.signer, payload), payload)
         : concat([0], payload);
       if (frame.length <= PIECE) { this.o.transport.send(frame); return; }
@@ -207,14 +219,24 @@ export class Session {
   }
 
   /**
-   * Answer a hello with all this browser has, at most once in ANSWER_MS per peer: hellos sent
-   * again and again (or replayed) get one answer, a little later, not one board each.
+   * Answer a hello with all this browser has, at most once in ANSWER_MS whoever asks: hellos
+   * sent again and again, or under ever new names, get one answer (to all of them), a little
+   * later, not one board each.
    */
-  #answer(to) {
-    const state = () => { this.answered.set(to, this.now()); return this.#send({ t: 'state', to, ...this.#me(), ...this.#all() }, true); };
-    const last = this.answered.get(to);
-    if (last === undefined || this.now() - last >= ANSWER_MS) return state();
-    if (!this.later.has(to)) this.later.set(to, setTimeout(() => { this.later.delete(to); state(); }, ANSWER_MS));
+  #answer(from) {
+    if (this.asking.size <= 100) this.asking.add(from); // (past that: everyone)
+    if (this.later) return;
+    const state = () => {
+      this.later = 0;
+      this.answered = this.now();
+      // (more than a room holds: no list, everyone takes it)
+      const to = this.asking.size === 1 ? [...this.asking][0] : this.asking.size <= 100 ? [...this.asking] : '*';
+      this.asking.clear();
+      return this.#send({ t: 'state', to, ...this.#me(), ...this.#all() });
+    };
+    const wait = this.answered + ANSWER_MS - this.now();
+    if (wait <= 0) return state();
+    this.later = setTimeout(state, wait);
   }
 
   // ---- receiving -----------------------------------------------------------------
@@ -230,16 +252,31 @@ export class Session {
     this.known.set(id, what);
   }
 
-  /** Drop the pieces of frames that have not grown for a while. */
+  /** Drop the pieces of frames that did not complete in time. */
   #sweep() {
     const t = this.now();
-    for (const [k, q] of this.pieces) if (t - q.t > STALE_MS) this.pieces.delete(k);
+    for (const [k, q] of this.pieces) if (t - q.t0 > STALE_MS) this.#drop(k);
+  }
+
+  #drop(id) {
+    const p = this.pieces.get(id);
+    if (!p) return;
+    this.buffered -= p.bytes;
+    this.pieces.delete(id);
+  }
+
+  /** The frame coming in pieces that has gone longest without one, but `id`. */
+  #stalest(id) {
+    let k = null, t = Infinity;
+    for (const [j, q] of this.pieces) if (j !== id && q.t < t) { k = j; t = q.t; }
+    return k;
   }
 
   async #receive(frame) {
     if (this.closing || !(frame instanceof Uint8Array) || !frame.length) return;
     if (frame[0] === 2) {
-      // pieces are kept before anything can be checked: only a few frames' worth, and not for long
+      // Pieces are kept before anything can be checked (anyone in the room could send them):
+      // only a few frames' worth, and not for long.
       this.#sweep();
       if (frame.length < 13) return;
       const id = hex(frame.subarray(1, 9));
@@ -249,17 +286,22 @@ export class Session {
       let p = this.pieces.get(id);
       if (!p) {
         // A frame's pieces come in order, so only its first opens an entry: then a frame that
-        // found no room (or lost its first piece) cannot linger half-done. Those already coming
-        // in are never evicted for a new one, which is dropped instead: they finish.
-        if (i !== 0 || this.pieces.size >= MAX_PENDING) return;
-        p = { n, got: 0, parts: new Array(n), t: this.now() };
+        // lost its first piece cannot linger half-done. When there is no room, the frame that
+        // has gone longest without a piece makes way: frames still coming in are not held up
+        // by some that never finish.
+        if (i !== 0) return;
+        if (this.pieces.size >= MAX_PENDING) this.#drop(this.#stalest(id));
+        p = { n, got: 0, parts: new Array(n), t0: this.now(), t: this.now(), bytes: 0 };
         this.pieces.set(id, p);
       }
       if (p.n !== n || p.parts[i]) return;
+      for (let k; this.buffered + size > MAX_BUFFERED && (k = this.#stalest(id)) !== null;) this.#drop(k);
       p.parts[i] = frame.slice(13);
+      p.bytes += size;
+      this.buffered += size;
       p.t = this.now();
       if (++p.got < n) return;
-      this.pieces.delete(id);
+      this.#drop(id);
       return this.#receive(concat(...p.parts));
     }
     if (frame[0] !== 0 && frame[0] !== 1) return;
@@ -282,8 +324,17 @@ export class Session {
     }
     if (this.closing) return;
     this.readable++;
+    if (this.o.key) {
+      // a frame sent again (replayed, or come both from another tab and through the relay)
+      const iv = hex(payload.subarray(0, 12));
+      if (this.seen.has(iv)) return;
+      this.seen.add(iv);
+      if (this.seen.size > MAX_SEEN) this.seen.delete(this.seen.values().next().value);
+    }
     if (!msg || typeof msg !== 'object' || typeof msg.from !== 'string' || msg.from === this.peer) return;
     const from = msg.from.slice(0, 40);
+    // an editor signs all it sends: what is not signed and says it is from one is not
+    if (this.o.verifier && !trusted && this.known.get(from) === 'edit') return;
     const had = this.peers.get(from);
     const name = typeof msg.name === 'string' ? msg.name.slice(0, 60) : had?.name ?? '';
     const color = 'color' in msg ? readColor(msg.color) : had?.color ?? null;
@@ -297,7 +348,7 @@ export class Session {
       const known = !!had;
       this.peers.set(from, { name, color, view, fresh: had ? had.fresh : msg.t === 'hello', seen: this.now() });
       if (!known || msg.t === 'hello') this.o.onPeers?.(this.peers);
-      if (!known) this.#askAgain(0); // it may have the pictures no one else had
+      if (!known) this.#askAgain(ANSWER_MS); // it may have the pictures no one else had
     }
     switch (msg.t) {
       case 'hello':
@@ -305,7 +356,7 @@ export class Session {
         await this.#answer(from);
         break;
       case 'state':
-        if (msg.to === this.peer) this.#take(msg, trusted);
+        if (msg.to === this.peer || msg.to === '*' || (Array.isArray(msg.to) && msg.to.includes(this.peer))) this.#take(msg, trusted);
         break;
       case 'ops':
         this.#take(msg, trusted);
@@ -322,9 +373,13 @@ export class Session {
         break;
       case 'need':
         for (const id of Array.isArray(msg.ids) ? msg.ids.slice(0, 100) : []) {
-          const a = typeof id === 'string' && /^[0-9a-f]{64}$/.test(id) ? await this.o.getAsset?.(id) : null;
+          // everyone got a picture sent lately: one asked for again and again goes once
+          if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id) || this.now() - (this.given.get(id) ?? -Infinity) < GIVEN_MS) continue;
+          const a = await this.o.getAsset?.(id);
           if (this.closing) break;
-          if (a) await this.#send({ t: 'asset', id, type: a.type, data: toBase64(a.bytes) }, false);
+          if (!a) continue;
+          this.given.set(id, this.now());
+          await this.#send({ t: 'asset', id, type: a.type, data: toBase64(a.bytes) });
         }
         break;
       case 'asset': {
@@ -334,6 +389,7 @@ export class Session {
         // a picture is named by its hash: anyone may send it, no one can send a false one
         if ((await sha256(bytes)) !== msg.id || this.closing) break;
         this.wanted.delete(msg.id);
+        this.given.set(msg.id, this.now());
         await this.o.putAsset?.(msg.id, msg.type, bytes);
         break;
       }

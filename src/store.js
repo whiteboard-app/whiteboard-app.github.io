@@ -22,9 +22,11 @@ const VERSION = 3; // 3: `thumbs` added
  * @typedef {{id: string, name: string, created: number, updated: number,
  *   camera?: {x: number, y: number, zoom: number}, background?: string, nameV?: [number, string],
  *   share?: {key?: string, pwKey?: string, password?: boolean, check?: string, pub: string, d?: string},
+ *   shared?: boolean,
  *   github?: {owner: string, repo: string, branch: string, path: string, sha: string|null,
  *     base: Record<string, string>|null, name?: string, background?: string, at?: number}}} BoardMeta
  *   `share`: the board is shared: its keys (key: in the link; pwKey: derived from the password)
+ *   `shared`: it was shared, and is no longer here: it still remembers its deletions (ui.js)
  *   `github`: the board is a file on GitHub (ui.js, merge.js)
  */
 
@@ -106,6 +108,8 @@ function putMeta(boards, meta, withShare) {
   req.onsuccess = () => {
     const { share, ...rest } = meta;
     const stored = req.result?.share;
+    // (and once shared, it was: another tab may have stopped sharing it meanwhile)
+    if (req.result?.shared) rest.shared = true;
     boards.put(stored ? { ...rest, share: stored } : rest);
   };
 }
