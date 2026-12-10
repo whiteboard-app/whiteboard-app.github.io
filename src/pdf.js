@@ -79,7 +79,7 @@ export function pdfPages(items, { slides: bySlide = true } = {}) {
 const rectOf = (p) => [p.x, p.y, p.x + p.w, p.y + p.h];
 
 /** Whether `it` is drawn on page `p`: frames only on a page that is not a slide. */
-const drawnOn = (it, p) => (it.kind !== 'frame' || !p.frame) && intersects(it.bbox, rectOf(p));
+export const drawnOn = (it, p) => (it.kind !== 'frame' || !p.frame) && intersects(it.bbox, rectOf(p));
 
 /** The items any of `pages` shows (those whose pictures have to be made). */
 export function shownOn(items, pages) {

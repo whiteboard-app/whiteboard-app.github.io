@@ -37,7 +37,7 @@
   <input id="boardSearch" type="search" class="boardsearch" placeholder="find a board…" spellcheck="false" aria-label="find a board by its name or its text" title="find a board by its name or by what its text boxes say (Enter opens the first)">
   <ul id="boardList" class="boardlist"></ul>
   <p id="boardNone" class="note" hidden>No board has that in its name or text.</p>
-  <p class="note">Boards are kept in this browser<span id="storageUsed"></span>. <em>save</em> makes a file (.svg, .png or .pdf) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
+  <p class="note">Boards are kept in this browser<span id="storageUsed"></span>. <em>save</em> makes a file (.svg, .png, .pdf, or the slides as .html) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
   <p class="note"><a href="https://github.com/whiteboard-app/whiteboard-app.github.io" target="_blank" rel="noopener noreferrer">whiteboard's source on GitHub</a> · <a id="version" target="_blank" rel="noopener noreferrer"></a></p>
 </section>
 
@@ -153,6 +153,7 @@
   <button id="saveSVG" type="button" class="choice"><b>.svg</b><span>a picture with the board kept inside it: open it here again (Ctrl+S)</span></button>
   <button id="savePNG" type="button" class="choice"><b>.png</b><span>a picture, twice the size of the board on the screen</span></button>
   <button id="savePDF" type="button" class="choice"><b>.pdf</b><span>one page the size of the board, to print or send</span></button>
+  <button id="saveHTML" type="button" class="choice"><b>slides as .html</b><span id="saveHTMLNote">a presentation in one file, to open in any browser</span></button>
 </section>
 
 <section id="sharePanel" class="float panel sharepanel" hidden aria-label="sharing">
