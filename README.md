@@ -29,6 +29,14 @@ no installation, no account; your boards stay in your browser.
   `$\mathbb{R}$`, `$\hat x$`, `$\left( … \right)$`, `pmatrix`, `cases`, `aligned` and
   more; `\$` is a dollar. `Esc`, `Ctrl+Enter` or a click elsewhere finishes. The browser
   draws the maths itself (MathML); what the converter does not know is shown in red.
+  `$\newcommand{\R}{\mathbb{R}}$` or `$\newcommand{\abs}[1]{\left|#1\right|}$` (up to
+  nine arguments, `#1`…`#9`) in any text box defines a macro for the whole board: every text
+  box on it is shown with it. Where a name is defined twice, the definition stacked higher
+  wins. A command the converter knows (`\frac`, `\vec`…) can be changed only with
+  `\renewcommand`. A definition shows as nothing, except in a text box that holds nothing
+  but definitions: there they are shown small and grey. A macro that never ends (one that
+  calls itself) is stopped and shown in red. Changing a definition fits the text boxes that
+  use it to their new size, in the same step.
 - **Pictures**: paste one (`Ctrl+V`), drop it on the board, or pick it with the picture
   button. PNG, JPEG, GIF and WebP; very big ones are made smaller. A picture is kept once in
   this browser, whatever boards use it; one that no board uses any more (deleted, or on a

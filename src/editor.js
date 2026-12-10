@@ -594,18 +594,20 @@ export class Editor {
    * A text box was edited (`old`), or written anew (`old` null). Empty text deletes it.
    * @param {import('./board.js').Text | null} old
    * @param {{x: number, y: number, text: string, size: number, color: string, w: number, h: number}} fields
+   * @param {import('./board.js').Text[]} also  other text boxes changed with it, in the same
+   *   step (measured again for the macros it defines)
    */
-  commitText(old, fields) {
+  commitText(old, fields, also = []) {
     const current = old ? this.board.get(old.id) : null;
     // no longer than a board file may hold (ui.js cuts it first, to measure what is kept)
     if (fields.text.length > MAX_TEXT) fields = { ...fields, text: fields.text.slice(0, MAX_TEXT) };
     if (!fields.text.trim()) {
-      if (current) this.board.commit([current], []);
+      if (current) this.board.commit([current, ...also], also);
       return null;
     }
     if (current && current.text === fields.text && current.color === fields.color && current.size === fields.size) return current;
     const item = makeText({ ...fields, w: r2(fields.w), h: r2(fields.h), rot: current?.rot ?? 0, id: current?.id, z: current?.z ?? this.board.nextZ() });
-    this.board.commit(current ? [current] : [], [item]);
+    this.board.commit([...(current ? [current] : []), ...also], [item, ...also]);
     return item;
   }
 

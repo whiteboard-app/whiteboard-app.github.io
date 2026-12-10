@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toSVG, fromSVG, readItem, boardBox, TEXT_CSS } from '../src/svgfile.js';
 import { makeStroke, makeText, makeImage } from '../src/board.js';
+import { collectMacros } from '../src/math.js';
 
 const items = [
   makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [0, 0, 0.5, 100, 0, 0.5], z: 1 }),
@@ -158,6 +159,18 @@ test('text boxes are laid out in files as on the board: display maths keeps its 
   const svg = toSVG([t]);
   assert.match(TEXT_CSS, /math\[display="block"\]\{margin:0\.25em 0\}/);
   assert.ok(svg.includes('math[display=&quot;block&quot;]{margin:0.25em 0}'), svg);
+});
+
+test('files show text boxes with the board\'s macros', () => {
+  const def = makeText({ x: 0, y: 0, text: '$\\newcommand{\\R}{\\mathbb{R}}$', size: 20, color: '#000000', w: 100, h: 20, z: 1 });
+  const use = makeText({ x: 0, y: 50, text: '$x \\in \\R$', size: 20, color: '#000000', w: 100, h: 20, z: 2 });
+  const svg = toSVG([def, use]);
+  assert.ok(svg.includes('ℝ') && !svg.includes('wb-err\">\\R'), 'the macro is expanded');
+  assert.ok(svg.includes('<mtext class="wb-def">\\newcommand{\\R}{\\mathbb{R}}</mtext>'), 'the definitions box shows them');
+  assert.ok(svg.includes('.wb-def{'), 'styled in the file');
+  assert.ok(toSVG([use], {}, new Map(), collectMacros([def, use])).includes('ℝ'), 'a part of the board is given the board\'s macros');
+  assert.match(toSVG([use]), /<mtext class="wb-err">\\R<\/mtext>/);
+  assert.equal(fromSVG(svg).items[1].text, use.text, 'the file keeps the text as it is');
 });
 
 test('a file of some items only is framed around them, and holds only them', () => {
