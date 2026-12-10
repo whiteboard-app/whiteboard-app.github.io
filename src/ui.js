@@ -32,7 +32,7 @@ import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
 import { barFitsTop, leftRoom, roomAbove } from './layout.js';
 import { slides, step, slideCamera, slideIn, slideAfter, slideMoved } from './frames.js';
-import { isPDF, namedPDF, pageRaster, MAX_PAGES } from './pdfin.js';
+import { isPDF, namedPDF, pageRaster, pageName, MAX_PAGES } from './pdfin.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -2515,10 +2515,10 @@ async function importPDF(file, at = null) {
       pages.push({ asset: id, w: r.w, h: r.h });
     }
     if (!still() || !pages.length) { $('toast').hidden = true; return; }
-    const items = editor.insertPages(pages, at);
+    const items = editor.insertPages(pages, at, pages.map((_, k) => pageName(file.name, k + 1)));
     // the first page, fitted in the window
     if (items.length) editor.setCamera(fit([items[0].x, items[0].y, items[0].x + items[0].w, items[0].y + items[0].h], innerWidth, innerHeight));
-    toast(n === 1 ? 'The page is on the board: write on it.' : `Its ${n} pages are on the board, one under another.`);
+    toast(n === 1 ? 'The page is on the board, as a slide: write on it.' : `Its ${n} pages are on the board, one under another, as slides.`, 6000);
   } catch (e) {
     if (job.stop) { $('toast').hidden = true; return; }
     console.error(e);

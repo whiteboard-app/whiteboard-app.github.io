@@ -47,8 +47,9 @@ no installation, no account; your boards stay in your browser.
 - **PDFs**: pick one with the picture button, drop it or paste it, and its pages go on the
   board as pictures to write over (at most 200), at their own size, one under another: beside
   what is already on the board, or where it was dropped. The first page is shown. A PDF with
-  a password asks for it. Pages are drawn sharp up to 200 % zoom; exported as .pdf again,
-  they keep their size (draw a frame around each page to get one page per page).
+  a password asks for it. Pages are drawn sharp up to 200 % zoom. Each page is also a
+  slide (a frame named after the file and the page, after the slides already there): present
+  them one by one, or save as .pdf to get the same pages back with what you wrote on them.
 - **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are

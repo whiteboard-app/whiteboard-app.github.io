@@ -64,8 +64,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   page on a canvas at `pageRaster` (2 pixels a unit, at most 4096 a side and 8 MP), kept as
   WebP (JPEG where the browser cannot write WebP) like any picture; `Editor.insertPages`
   puts them at their own size (a PDF point is 4/3 of a unit), one under another
-  (`pageLayout`), where dropped or else right of the board's content (`besideBox`), as one
-  step. Opening another board stops an import. PDFs are untrusted: pdf.js parses them in
+  (`pageLayout`), where dropped or else right of the board's content (`besideBox`), each
+  with a frame of its rectangle (`pageName`: "file, page k"; slides after those there are),
+  as one step: exported as .pdf, the pages come back as they were, written on. Opening another board stops an import. PDFs are untrusted: pdf.js parses them in
   its worker, and only pixels come out.
 - Pictures no board uses are removed by mark and sweep (`assets.js`, `store.sweepAssets`),
   about once a day (a few seconds after the page starts, idle) and soon after a board is
