@@ -2,9 +2,10 @@
 //
 // It keeps a copy of the page's own files and nothing else. Network first, so an update to
 // the site is picked up on the next start whenever online; the copy is only used when the
-// network fails. Boards live in IndexedDB, not here.
+// network fails. Boards live in IndexedDB, not here. pdf.js (vendor/pdfjs, 4.7 MB) is not in
+// SHELL: it is kept, like any file of the app's fetched here, once a PDF has been imported.
 
-const CACHE = 'whiteboard-v10';
+const CACHE = 'whiteboard-v11';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -43,6 +44,7 @@ const SHELL = [
   'src/touch.js',
   'src/frames.js',
   'src/slideshow.js',
+  'src/pdfin.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];

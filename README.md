@@ -44,6 +44,11 @@ no installation, no account; your boards stay in your browser.
   button. PNG, JPEG, GIF and WebP; very big ones are made smaller. A picture is kept once in
   this browser, whatever boards use it; one that no board uses any more (deleted, or on a
   deleted board) is removed a day or two later, unless it is used again meanwhile.
+- **PDFs**: pick one with the picture button, drop it or paste it, and its pages go on the
+  board as pictures to write over (at most 200), at their own size, one under another: beside
+  what is already on the board, or where it was dropped. The first page is shown. A PDF with
+  a password asks for it. Pages are drawn sharp up to 200 % zoom; exported as .pdf again,
+  they keep their size (draw a frame around each page to get one page per page).
 - **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
@@ -156,11 +161,14 @@ It installs as an app (the browser's *install* button) and then starts without a
 
 ## Licence
 
-[MIT](LICENSE).
+[MIT](LICENSE). PDFs are read with Mozilla's [pdf.js](https://mozilla.github.io/pdf.js/)
+(Apache 2.0), kept in `vendor/pdfjs/` and loaded only when a PDF is imported.
 
 ## Development
 
-No dependencies and no build: `index.html` loads the ES modules in `src/` as they are.
+No dependencies and no build: `index.html` loads the ES modules in `src/` as they are. The
+one exception is pdf.js, vendored as downloaded in `vendor/pdfjs/` (its README says how to
+update it; a test checks its files against `SHA256SUMS`).
 
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/

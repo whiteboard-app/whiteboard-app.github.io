@@ -32,6 +32,7 @@ import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
 import { barFitsTop, leftRoom, roomAbove } from './layout.js';
 import { slides, step, slideCamera, slideIn, slideAfter, slideMoved } from './frames.js';
+import { isPDF, namedPDF, pageRaster, MAX_PAGES } from './pdfin.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -2411,10 +2412,14 @@ async function sha256(bytes) {
   return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Put picture files on the board, around world point `at` (or the middle of the view). */
+/** Put picture files (and PDFs: their pages) on the board, around world point `at` (or the middle of the view). */
 async function addImageFiles(files, at = null) {
   // a view-only board takes none (nor keeps their bytes), nor does a slide show (it has no lasso)
   if (readOnly() || show) return;
+  const pdfs = files.filter((f) => namedPDF(f.type, f.name));
+  files = files.filter((f) => !pdfs.includes(f));
+  for (const f of pdfs) await importPDF(f, at);
+  if (!files.length) return;
   const pictures = [];
   for (const f of files) {
     if (!IMAGE_TYPES.includes(f.type)) { toast(`${f.name || 'This file'} is not a PNG, JPEG, GIF or WebP picture.`); continue; }
@@ -2441,6 +2446,98 @@ async function addImageFiles(files, at = null) {
   editor.insertImages(pictures, at);
 }
 
+/** pdf.js (vendor/pdfjs), loaded the first time a PDF comes in. */
+let pdfjs = null;
+async function loadPDFjs() {
+  if (!pdfjs) {
+    const lib = await import('../vendor/pdfjs/pdf.min.mjs');
+    lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+    pdfjs = lib;
+  }
+  return pdfjs;
+}
+
+/** A PDF import under way (one at a time): set `stop` to end it. */
+let pdfImport = null;
+
+/** Put the pages of PDF file `file` on the board as pictures, the first one's middle at `at`. */
+async function importPDF(file, at = null) {
+  if (readOnly() || show) return;
+  if (pdfImport) { toast('A PDF is being imported already: wait for it to finish.'); return; }
+  const job = pdfImport = { stop: false };
+  const on = meta;
+  const still = () => !job.stop && meta === on && !readOnly() && !show;
+  let task = null;
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (!isPDF(data)) throw new Error(`${file.name || 'This file'} is not a PDF.`);
+    const lib = await loadPDFjs();
+    const base = new URL('../vendor/pdfjs/', import.meta.url).href;
+    task = lib.getDocument({
+      data,
+      cMapUrl: base + 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: base + 'standard_fonts/',
+      wasmUrl: base + 'wasm/',
+      useWasm: false, // the JavaScript decoders: the CSP allows no WebAssembly
+      isEvalSupported: false,
+      enableXfa: false,
+    });
+    let asked = false;
+    task.onPassword = (answer, reason) => {
+      const again = asked && reason === lib.PasswordResponses.INCORRECT_PASSWORD;
+      asked = true;
+      const pw = prompt(again ? `Wrong password. The password of ${file.name || 'this PDF'}:` : `${file.name || 'This PDF'} is protected. Its password:`);
+      if (pw === null) { job.stop = true; task.destroy(); } else answer(pw);
+    };
+    const doc = await task.promise;
+    const n = Math.min(doc.numPages, MAX_PAGES);
+    if (doc.numPages > MAX_PAGES) toast(`Only the first ${MAX_PAGES} of its ${doc.numPages} pages are imported.`, 6000);
+    const pages = [];
+    for (let k = 1; k <= n && still(); k++) {
+      toast(`Importing ${file.name || 'the PDF'}: page ${k} of ${n}…`, 60000);
+      const page = await doc.getPage(k);
+      const box = page.getViewport({ scale: 1 }); // as turned by its /Rotate
+      const r = pageRaster(box.width, box.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = r.px;
+      canvas.height = r.py;
+      const viewport = page.getViewport({ scale: r.scale });
+      // stretched to whole pixels: a page a fraction of a pixel short would leave a line
+      const transform = [r.px / viewport.width, 0, 0, r.py / viewport.height, 0, 0];
+      await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, transform, background: '#ffffff' }).promise;
+      page.cleanup();
+      const blob = await pageBlob(canvas);
+      canvas.width = canvas.height = 0;
+      const id = await sha256(await blob.arrayBuffer());
+      // only kept: the renderer decodes it when drawn, no bigger than it is drawn
+      await store.putAsset({ id, blob });
+      pages.push({ asset: id, w: r.w, h: r.h });
+    }
+    if (!still() || !pages.length) { $('toast').hidden = true; return; }
+    const items = editor.insertPages(pages, at);
+    // the first page, fitted in the window
+    if (items.length) editor.setCamera(fit([items[0].x, items[0].y, items[0].x + items[0].w, items[0].y + items[0].h], innerWidth, innerHeight));
+    toast(n === 1 ? 'The page is on the board: write on it.' : `Its ${n} pages are on the board, one under another.`);
+  } catch (e) {
+    if (job.stop) { $('toast').hidden = true; return; }
+    console.error(e);
+    const name = e?.name ?? '';
+    toast(name === 'InvalidPDFException' ? `${file.name || 'This file'} is not a PDF that can be read.`
+      : name === 'PasswordException' ? 'The PDF was not opened: it needs its password.'
+      : `Could not import ${file.name || 'the PDF'}: ${e?.message ?? e}`, 8000);
+  } finally {
+    if (pdfImport === job) pdfImport = null;
+    task?.destroy();
+  }
+}
+
+/** A page's picture: WebP where the browser writes it (small and sharp), else JPEG. */
+function pageBlob(canvas) {
+  const encode = (type) => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('the page could not be made into a picture'))), type, 0.9));
+  return encode('image/webp').then((b) => (b.type === 'image/webp' ? b : encode('image/jpeg')));
+}
+
 // ---- clipboard ----------------------------------------------------------------
 
 /** What was last copied from a board here: the clipboard holds this marker for it. */
@@ -2462,7 +2559,7 @@ function onPaste(e) {
   const data = e.clipboardData;
   if (!data) return;
   e.preventDefault();
-  const files = [...data.files].filter((f) => f.type.startsWith('image/'));
+  const files = [...data.files].filter((f) => f.type.startsWith('image/') || namedPDF(f.type, f.name));
   let text = data.getData('text/plain');
   const at = editor.pointer;
   if (files.length) { addImageFiles(files, at); return; }
