@@ -1,6 +1,6 @@
 <img src="icons/icon.svg" width="72" align="right" alt="">
 
-# whiteboard
+# Whiteboard
 
 An infinite board to write and draw on, in the browser: a pen that follows your pen's
 pressure, a highlighter, an eraser and a lasso, on paper that never ends. One static page,

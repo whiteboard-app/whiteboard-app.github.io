@@ -288,7 +288,7 @@ async function openBoard(id) {
 function showMeta() {
   $('boardName').value = meta.name;
   $('background').value = renderer.background;
-  document.title = `${meta.name} — whiteboard`;
+  document.title = `${meta.name} — Whiteboard`;
 }
 
 /** Open the board the address names, or the last one, or a new one. */
@@ -496,7 +496,7 @@ function rename() {
   meta.name = name;
   meta.nameV = replica.tick();
   meta.updated = Date.now();
-  document.title = `${name} — whiteboard`;
+  document.title = `${name} — Whiteboard`;
   store.putBoard({ ...meta }).catch(saveFailed);
   session?.renamed();
 }

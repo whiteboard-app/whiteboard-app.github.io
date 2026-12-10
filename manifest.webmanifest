@@ -1,6 +1,6 @@
 {
-  "name": "whiteboard — an infinite board to write and draw on",
-  "short_name": "whiteboard",
+  "name": "Whiteboard",
+  "short_name": "Whiteboard",
   "description": "An infinite whiteboard to write and draw on, in the browser.",
   "id": "./",
   "start_url": "./",

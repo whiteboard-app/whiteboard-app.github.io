@@ -14,8 +14,8 @@ test('the board id in the address', () => {
 test('file names', () => {
   assert.equal(fileName('Lecture 3: proofs'), 'Lecture 3 proofs.svg');
   assert.equal(fileName('a/b\\c'), 'a b c.svg');
-  assert.equal(fileName('...'), 'whiteboard.svg');
-  assert.equal(fileName('  '), 'whiteboard.svg');
+  assert.equal(fileName('...'), 'Whiteboard.svg');
+  assert.equal(fileName('  '), 'Whiteboard.svg');
   assert.equal(fileName('Příliš žluťoučký'), 'Příliš žluťoučký.svg');
   // a cut does not leave half an emoji, which encodeURIComponent refuses
   const f = fileName('a'.repeat(119) + '😀 notes');
@@ -27,7 +27,7 @@ test('file names', () => {
 test('a file of the selection only is named after the board', () => {
   assert.equal(selectionName('Lecture 3'), 'Lecture 3 (selection)');
   assert.equal(fileName(selectionName('Lecture 3'), 'png'), 'Lecture 3 (selection).png');
-  assert.equal(selectionName('  '), 'whiteboard (selection)');
+  assert.equal(selectionName('  '), 'Whiteboard (selection)');
   // a long name: the mark stays, so the file is not named as the whole board's
   const long = 'Lecture notes '.repeat(15);
   assert.notEqual(fileName(selectionName(long), 'png'), fileName(long, 'png'));
