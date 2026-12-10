@@ -1,0 +1,167 @@
+// render.js draws on a canvas; here the browser is stood in for (a context that takes any
+// call, bitmaps and images that are only their sizes), to check what it keeps.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Renderer, textScale, pictureSize, pictureHalvings } from '../src/render.js';
+import { Board, makeImage, makeStroke, makeText } from '../src/board.js';
+
+const anything = () => new Proxy(() => {}, { get: (t, k) => (k in t ? t[k] : anything()), set: () => true, apply: () => anything() });
+const ctx = () => anything();
+globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: ctx }) };
+globalThis.requestAnimationFrame ??= () => 0;
+let paths = 0;
+globalThis.Path2D ??= class { constructor() { paths++; } };
+/** Decoded bitmaps: {width, height, closed}. */
+const decoded = [];
+globalThis.createImageBitmap = async (blob, opts = {}) => {
+  const size = pictureSize(new Uint8Array(await blob.arrayBuffer()));
+  const b = { width: opts.resizeWidth ?? size.width, height: opts.resizeHeight ?? size.height, closed: false, close() { this.closed = true; } };
+  decoded.push(b);
+  return b;
+};
+/** Text images: decoded when `decodeAll` is called. */
+let waiting = [];
+globalThis.Image = class { decode() { return new Promise((r) => waiting.push(r)); } };
+const decodeAll = () => { for (const r of waiting.splice(0)) r(); };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+function renderer(items, camera = { x: 0, y: 0, zoom: 1 }) {
+  const editor = { board: new Board(items), hidden: new Set(), camera, live: () => ({ lasers: [] }), pruneLasers: () => false };
+  const r = new Renderer({ width: 1200, height: 800, getContext: ctx }, editor);
+  r.background = 'none';
+  return r;
+}
+
+/** The first bytes of a PNG of w × h. */
+function png(w, h) {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, w);
+  new DataView(b.buffer).setUint32(20, h);
+  return b;
+}
+
+test('a picture\'s size is read from its first bytes, a JPEG\'s as turned by its Exif tag', () => {
+  assert.deepEqual(pictureSize(png(4096, 3072)), { width: 4096, height: 3072 });
+  assert.deepEqual(pictureSize(Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x2c, 0x01, 0x10, 0])), { width: 300, height: 16 });
+  const riff = (chunk, body) => Uint8Array.from([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBP'), ...Buffer.from(chunk), 0, 0, 0, 0, ...body]);
+  // VP8: a frame tag, the start code, then 14 bits of width and of height
+  assert.deepEqual(pictureSize(riff('VP8 ', [0, 0, 0, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00, 0, 0])), { width: 320, height: 240 });
+  // VP8L: a signature byte, then 14 bits of width − 1 and of height − 1
+  const bits = 319 | (239 << 14);
+  assert.deepEqual(pictureSize(riff('VP8L', [0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >>> 24) & 255, 0, 0, 0, 0, 0])), { width: 320, height: 240 });
+  // VP8X: flags, then 24 bits of width − 1 and of height − 1
+  assert.deepEqual(pictureSize(riff('VP8X', [0, 0, 0, 0, 0x3f, 0x01, 0, 0xef, 0, 0])), { width: 320, height: 240 });
+  const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+  const app1 = [0xff, 0xe1, 0, exif.length + 2, ...exif];
+  const sof = [0xff, 0xc0, 0, 17, 8, 0, 2, 0, 3, 3, ...Array(9).fill(1)];
+  assert.deepEqual(pictureSize(Uint8Array.from([0xff, 0xd8, ...sof])), { width: 3, height: 2 });
+  assert.deepEqual(pictureSize(Uint8Array.from([0xff, 0xd8, ...app1, ...sof])), { width: 2, height: 3 });
+  assert.equal(pictureSize(Uint8Array.from([1, 2, 3])), null);
+  assert.equal(pictureSize(png(0, 5)), null);
+});
+
+test('a picture is decoded halved as often as it can be for the scale it is drawn at', () => {
+  const it = makeImage({ x: 0, y: 0, w: 4096, h: 3072, asset: 'a' });
+  assert.equal(pictureHalvings(4096, 3072, it, 1), 0);
+  assert.equal(pictureHalvings(4096, 3072, it, 2), 0);
+  assert.equal(pictureHalvings(4096, 3072, it, 0.5), 1);
+  assert.equal(pictureHalvings(4096, 3072, it, 0.3), 1);
+  assert.equal(pictureHalvings(4096, 3072, it, 0.03), 5);
+  // never below a pixel
+  assert.equal(pictureHalvings(4096, 3072, it, 1e-9), 11);
+  // an item drawn smaller than its picture
+  assert.equal(pictureHalvings(4096, 3072, makeImage({ x: 0, y: 0, w: 400, h: 300, asset: 'a' }), 1), 3);
+});
+
+test('pictures seen from afar are decoded small, and those decoded are kept within a budget', async () => {
+  decoded.length = 0;
+  const items = [], blobs = new Map();
+  for (let k = 0; k < 40; k++) {
+    blobs.set(`a${k}`, new Blob([png(4096, 3072)]));
+    items.push(makeImage({ x: k * 5000, y: 0, w: 4096, h: 3072, asset: `a${k}`, z: k }));
+  }
+  const r = renderer(items, { x: -100, y: -100, zoom: 0.005 });
+  r.loadAsset = async (id) => blobs.get(id);
+  for (let n = 0; n < 6; n++) { r.draw(); await settle(); }
+  assert.equal(decoded.length, 40);
+  // drawn 20 pixels wide (in tiles of at most twice that): halved 7 times, 32 × 24
+  assert.ok(decoded.every((b) => b.width === 32 && b.height === 24), JSON.stringify(decoded[0]));
+  // the board's picture: as small
+  r.thumbnail();
+  for (let n = 0; n < 3; n++) { r.draw(); await settle(); }
+  assert.ok(decoded.every((b) => b.width <= 32), decoded.map((b) => b.width).join());
+  // each seen close up in turn: the least recently drawn are let go
+  decoded.length = 0;
+  for (let k = 0; k < 40; k++) {
+    r.editor.camera = { x: k * 5000, y: 0, zoom: 1 };
+    for (let n = 0; n < 4; n++) { r.draw(); await settle(); }
+  }
+  assert.ok(decoded.filter((b) => b.width === 4096).length >= 40);
+  assert.ok(r.bitmapBytes <= 256 * 2 ** 20 + 2 * 4096 * 3072 * 4, `${r.bitmapBytes / 2 ** 20} MiB kept`);
+  assert.equal(r.bitmapBytes, [...r.bitmaps.values()].reduce((a, b) => a + b.bytes, 0));
+  assert.ok([...r.bitmaps.values()].every((b) => !b.bitmap?.closed));
+  assert.ok(decoded.some((b) => b.closed));
+  // and the one on screen is kept
+  assert.ok(!r.pictureFor(items[39], 1).bitmap.closed);
+  r.forgetBitmaps();
+  assert.equal(r.bitmapBytes, 0);
+});
+
+test('a picture being decoded at a new size is drawn meanwhile from one decoded already', async () => {
+  const r = renderer([makeImage({ x: 0, y: 0, w: 4096, h: 3072, asset: 'p' })]);
+  r.loadAsset = async () => new Blob([png(4096, 3072)]);
+  r.pictureFor(r.editor.board.items.values().next().value, 0.25);
+  await settle(); await settle();
+  const it = [...r.editor.board.items.values()][0];
+  for (let n = 0; n < 3; n++) { r.pictureFor(it, 0.25); await settle(); }
+  const small = r.pictureFor(it, 0.25);
+  assert.equal(small.done, true);
+  assert.equal(small.bitmap.width, 1024);
+  const near = r.pictureFor(it, 1);
+  assert.equal(near.done, false);
+  assert.equal(near.bitmap, small.bitmap);
+});
+
+test('a text box at a new scale is drawn from its image at another until its own is drawn', async () => {
+  waiting = [];
+  const it = makeText({ x: 0, y: 0, text: 'Hello $x^2$', size: 24, color: '#000000', w: 100, h: 30 });
+  const r = renderer([it]);
+  assert.equal(r.textImage(it, 1), null);
+  decodeAll();
+  await settle();
+  const one = r.textImage(it, 1);
+  assert.ok(one);
+  // past a power of two (zooming in, or scaling a selection): the old one until the new is drawn
+  assert.equal(r.textImage(it, 1.1), one);
+  decodeAll();
+  await settle();
+  const two = r.textImage(it, 1.1);
+  assert.ok(two && two !== one);
+  // not another surface's
+  r.surface = 'blackboard';
+  assert.equal(r.textImage(it, 1), null);
+});
+
+test('a text box\'s image is a power of two pixels a unit, never over 4096 a side', () => {
+  assert.equal(textScale(1, [100, 50]), 1);
+  assert.equal(textScale(1.5, [100, 50]), 2);
+  assert.equal(textScale(0.3, [100, 50]), 0.5);
+  assert.equal(textScale(1.5, [4014, 3960]), 1);
+  assert.equal(textScale(3, [1264, 1010]), 2);
+  assert.equal(textScale(1, [10000, 10]), 0.25);
+  for (const [scale, room] of [[1.5, [4014, 3960]], [3, [1264, 1010]], [64, [33, 20]], [0.7, [5000, 100]]]) {
+    assert.ok(Math.max(...room) * textScale(scale, room) <= 4096, `${scale} ${room}`);
+  }
+});
+
+test('a stroke drawn small at a scale that keeps changing is simplified once, not every frame', () => {
+  const pts = [];
+  for (let k = 0; k < 300; k++) pts.push(k * 3, Math.sin(k / 5) * 40, 0.5);
+  const it = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts });
+  const r = renderer([it]);
+  const before = paths;
+  // a selection being scaled at low zoom: f a little different every frame
+  for (let k = 0; k < 60; k++) r.drawItem(ctx(), it, 0.1 * (1 + k * 0.003));
+  assert.ok(paths - before <= 2, `${paths - before} paths made`);
+});
