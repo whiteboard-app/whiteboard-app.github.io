@@ -6,6 +6,9 @@
 // accents, \left…\right and sized delimiters, spacing, \text, and the matrix, cases and
 // aligned environments. What it does not know is shown as its source, marked.
 //
+// \newcommand and \renewcommand define macros for a whole board: collectMacros gathers them
+// from its text boxes, and every formula is expanded with them before it is parsed.
+//
 // The result is a tree of {t: tag, a?: attributes, c: children} with strings for text. Only
 // tags and attributes this module writes appear in it, and the text is kept as text: to the
 // DOM it goes through createElementNS / createTextNode (textlayer.js), to a file through
@@ -227,6 +230,246 @@ export function tokenize(s) {
   return out;
 }
 
+// ---- macros --------------------------------------------------------------------
+//
+// `\newcommand{\name}[n]{body}` (or `\renewcommand`) written in any text box's maths defines
+// \name for the whole board. The definitions are taken from the board's text boxes in their
+// stacking order (z, then id), the same in every browser and file; a later definition of a
+// name wins. \newcommand may not take a name the converter knows (\frac, \alpha…);
+// \renewcommand may. A definition is drawn as nothing, or, in a text box that holds nothing
+// but definitions, as its source, small and grey (so that the box can still be seen); a
+// broken one as its source in red.
+//
+// Expansion is TeX's: a macro's arguments are balanced {groups} or single tokens, and what it
+// expands to is expanded again. A board is untrusted, so expansion stops, and the formula is
+// shown as an error, past MAX_EXPANSION_DEPTH nested expansions or MAX_EXPANDED tokens made:
+// a macro that calls itself ends there.
+
+export const MAX_EXPANSION_DEPTH = 32;
+export const MAX_EXPANDED = 20000;
+class TooBig extends Error {}
+
+const DEFINE = new Set(['newcommand', 'renewcommand']);
+// commands that are read before expansion, or that define: never redefined
+const FIXED = new Set([...DEFINE, ...TEXT_COMMANDS, 'begin', 'end']);
+// what the parser does by name, besides the tables (Parser.command's switch)
+const SWITCH = ['frac', 'dfrac', 'tfrac', 'cfrac', 'binom', 'dbinom', 'tbinom', 'sqrt', 'left', 'right', 'middle',
+  'overset', 'stackrel', 'underset', 'not', 'mod', 'bmod', 'pmod', 'phantom', 'boxed', 'fbox', 'cancel', 'bcancel',
+  'xcancel', 'mathop', 'mathbin', 'mathrel', 'mathord', 'displaystyle', 'textstyle', 'scriptstyle', 'mathstrut',
+  'color', 'textcolor', 'colorbox', 'limits', 'nolimits'];
+/** Whether the converter knows command `name` itself. */
+export function builtIn(name) {
+  return FIXED.has(name) || SWITCH.includes(name) || FUNCTIONS.has(name) || LIMIT_FUNCTIONS.has(name) ||
+    [GREEK, GREEK_UPPER, ORD, OPS, BIG_OPS, INTEGRALS, ACCENTS, UNDER, SPACES, SIZES, FONTS].some((t) => Object.hasOwn(t, name));
+}
+
+/** Tokens back as source. */
+export function detokenize(ts) {
+  let s = '';
+  ts.forEach((t, k) => {
+    if (t.space) s += ' ';
+    else if (t.num !== undefined) s += t.num;
+    else if (t.ch !== undefined) s += t.ch;
+    else if (t.param !== undefined) s += '#' + t.param;
+    else if (t.begin !== undefined) s += `\\begin{${t.begin}}`;
+    else if (t.end !== undefined) s += `\\end{${t.end}}`;
+    else if (t.text !== undefined) s += `\\${t.cmd}{${t.text}}`;
+    else if (t.cmd !== undefined) {
+      s += '\\' + t.cmd;
+      // a space where a letter would run on into the name
+      const n = ts[k + 1];
+      if (/[a-zA-Z]$/.test(t.cmd) && /^[a-zA-Z]/.test(n?.ch ?? '')) s += ' ';
+    } else if (t.def !== undefined) s += t.def;
+  });
+  return s;
+}
+
+/** Skip the spaces next in reader `r` (`peek` and `next`, over a list or expanding). */
+function spaces(r) { while (r.peek()?.space) r.next(); }
+
+/** The tokens up to the "}" matching a "{" just read (not included), and that "}". */
+function group(take) {
+  const out = [];
+  let depth = 1;
+  for (let t; (t = take());) {
+    if (t.ch === '{') depth++;
+    else if (t.ch === '}' && --depth === 0) return out;
+    out.push(t);
+  }
+  return out;
+}
+
+/**
+ * The definition after \newcommand or \renewcommand (`cmd`), read from `r`:
+ * {name, n, body, sig, src} or, if it is not a sound one, {err: true, src}.
+ */
+function definition(cmd, r) {
+  const seen = [{ cmd }];
+  const take = () => { const t = r.next(); if (t) seen.push(t); return t; };
+  const peek = () => { while (r.peek()?.space) take(); return r.peek(); };
+  let ok = true;
+  if (peek()?.ch === '*') take();
+  // the name: {\name} or \name
+  let name;
+  const t = peek();
+  if (t?.ch === '{') {
+    take();
+    const g = group(take).filter((x) => !x.space);
+    if (g.length === 1 && g[0].cmd !== undefined && g[0].text === undefined) name = g[0].cmd;
+  } else if (t?.cmd !== undefined && t.text === undefined) { take(); name = t.cmd; }
+  if (!name || !/^[a-zA-Z]+$/.test(name) || FIXED.has(name) || (cmd === 'newcommand' && builtIn(name))) ok = false;
+  // how many arguments: [n]
+  let n = 0;
+  if (peek()?.ch === '[') {
+    take();
+    const g = [];
+    for (let x; (x = take()) && x.ch !== ']';) if (!x.space) g.push(x);
+    if (g.length === 1 && /^[1-9]$/.test(g[0].num ?? '')) n = Number(g[0].num);
+    else ok = false;
+  }
+  // the body: {…}, its #1…#n made parameters
+  let body = [];
+  if (peek()?.ch === '{') {
+    take();
+    const raw = group(take);
+    for (let k = 0; k < raw.length; k++) {
+      const x = raw[k];
+      if (x.ch === '#') {
+        const d = raw[k + 1]?.num?.[0];
+        if (!d || !(d >= 1 && d <= n)) { ok = false; continue; }
+        body.push({ param: Number(d) });
+        if (raw[k + 1].num.length > 1) body.push({ num: raw[k + 1].num.slice(1) });
+        k++;
+        continue;
+      }
+      if (x.text !== undefined && x.text.includes('#')) {
+        if ([...x.text.matchAll(/#(.?)/g)].some((m) => !(m[1] >= 1 && m[1] <= n))) ok = false;
+        body.push({ ...x, params: true });
+        continue;
+      }
+      body.push(x);
+    }
+  } else ok = false;
+  const src = detokenize(seen);
+  if (!ok) return { err: true, src };
+  return { name, n, body, sig: `${n}:${detokenize(body)}`, src };
+}
+
+/** A reader over a list of tokens. */
+const reader = (ts) => { let i = 0; return { peek: () => ts[i], next: () => ts[i++] }; };
+
+/** The definitions in a formula's tokens (sound or not), and whether it holds nothing else. */
+function definitions(ts) {
+  const r = reader(ts);
+  const out = [];
+  let only = true;
+  for (let t; (t = r.next());) {
+    if (t.cmd !== undefined && t.text === undefined && DEFINE.has(t.cmd)) out.push(definition(t.cmd, r));
+    else if (!t.space) only = false;
+  }
+  return { defs: out, only: only && out.length > 0 };
+}
+
+/**
+ * The macros defined on a board: its text boxes' definitions, in stacking order (z, then id),
+ * a later one of a name winning.
+ * @param {Iterable<{kind: string, id: string, z: number, text?: string}>} items
+ * @returns {Map<string, {n: number, body: object[], sig: string}>}
+ */
+export function collectMacros(items) {
+  const boxes = [...items].filter((it) => it.kind === 'text' && /\\(re)?newcommand/.test(it.text))
+    .sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const out = new Map();
+  for (const it of boxes) {
+    for (const seg of splitRich(it.text)) {
+      if (!('src' in seg)) continue;
+      for (const d of definitions(tokenize(seg.src)).defs) if (!d.err) out.set(d.name, { n: d.n, body: d.body, sig: d.sig });
+    }
+  }
+  return out;
+}
+
+/** Whether two boards' macros are the same. */
+export function sameMacros(a, b) {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) if (b.get(k)?.sig !== v.sig) return false;
+  return true;
+}
+
+/**
+ * A formula's tokens with the macros expanded, and the definitions in it made `def` tokens.
+ * The names of the macros used go into `used`. Throws TooBig past the limits.
+ */
+function expand(tokens, macros, used) {
+  const frames = [{ t: tokens, i: 0, depth: 0 }];
+  const top = () => {
+    while (frames.length && frames[frames.length - 1].i >= frames[frames.length - 1].t.length) frames.pop();
+    return frames[frames.length - 1];
+  };
+  let depth = 0; // of the token last read
+  const r = {
+    peek: () => { const f = top(); return f?.t[f.i]; },
+    next: () => { const f = top(); if (!f) return undefined; depth = f.depth; return f.t[f.i++]; },
+  };
+  const out = [];
+  let made = 0;
+  /** A macro's argument: a {group}'s tokens, or one token. */
+  const arg = () => {
+    spaces(r);
+    const t = r.peek();
+    if (!t || t.ch === '}') return [];
+    r.next();
+    const d = depth;
+    if (t.ch === '{') return group(r.next);
+    if (t.num?.length > 1) {
+      // one digit, as in \frac12: the rest stays to be read
+      frames.push({ t: [{ num: t.num.slice(1) }], i: 0, depth: d });
+      return [{ num: t.num[0] }];
+    }
+    return [t];
+  };
+  for (let t; (t = r.next());) {
+    if (t.cmd === undefined || t.text !== undefined) { out.push(t); continue; }
+    if (DEFINE.has(t.cmd)) {
+      const d = definition(t.cmd, r);
+      out.push(d.err ? { def: d.src, err: true } : { def: d.src });
+      continue;
+    }
+    const m = macros?.get(t.cmd);
+    if (!m) { out.push(t); continue; }
+    used?.add(t.cmd);
+    const d = depth + 1;
+    if (d > MAX_EXPANSION_DEPTH) throw new TooBig();
+    const args = [];
+    for (let k = 0; k < m.n; k++) args.push(arg());
+    const body = [];
+    for (const x of m.body) {
+      if (x.param !== undefined) for (const a of args[x.param - 1]) body.push(a);
+      else if (x.params) body.push({ text: x.text.replace(/#([1-9])/g, (_, k) => detokenize(args[k - 1])), cmd: x.cmd });
+      else body.push(x);
+    }
+    made += body.length + 1;
+    if (made > MAX_EXPANDED) throw new TooBig();
+    if (body.length) frames.push({ t: body, i: 0, depth: d });
+  }
+  return out;
+}
+
+/**
+ * Which of the board's macros a text box's look depends on, with their definitions, as a
+ * string: the same as long as the box is drawn the same.
+ */
+export function macrosUsed(text, macros) {
+  if (!macros?.size || !text.includes('\\')) return '';
+  const used = new Set();
+  for (const seg of splitRich(text)) {
+    if (!('src' in seg)) continue;
+    try { expand(tokenize(seg.src), macros, used); } catch (e) { if (!(e instanceof TooBig)) throw e; }
+  }
+  return [...used].sort().map((n) => `${n}=${macros.get(n).sig}`).join('\n');
+}
+
 // ---- parser --------------------------------------------------------------------
 
 const OPEN = new Set(['(', '[', '{', '⟨', '⌊', '⌈']);
@@ -239,10 +482,11 @@ const MAX_DEPTH = 64;
 class TooDeep extends Error {}
 
 class Parser {
-  constructor(tokens, display) {
+  constructor(tokens, display, quiet = false) {
     this.t = tokens;
     this.i = 0;
     this.display = display;
+    this.quiet = quiet; // definitions are shown, grey
     this.depth = 0;
   }
 
@@ -347,6 +591,7 @@ class Parser {
     }
     if (t.ch === '}' || t.end !== undefined) return null; // stray
     if (t.num !== undefined) return el('mn', [t.num]);
+    if (t.def !== undefined) return t.err || this.quiet ? el('mtext', [t.def], { class: t.err ? 'wb-err' : 'wb-def' }) : null;
     if (t.text !== undefined) return this.textCommand(t);
     if (t.begin !== undefined) return this.environment(t.begin);
     if (t.ch !== undefined) {
@@ -501,18 +746,20 @@ function clean(n) {
  * LaTeX maths as a MathML tree.
  * @param {string} src
  * @param {boolean} display  displayed ($$…$$) rather than inline
+ * @param {{macros?: Map<string, object>, quiet?: boolean}} [opts]  the board's macros
+ *   (collectMacros); `quiet`: definitions are shown (grey) rather than drawn as nothing
  * @returns {Node}
  */
-export function latex(src, display = false) {
-  const p = new Parser(tokenize(src), display);
+export function latex(src, display = false, { macros = null, quiet = false } = {}) {
   let c = [];
   try {
+    const p = new Parser(expand(tokenize(src), macros), display, quiet);
     while (p.i < p.t.length) {
       c.push(...p.seq());
       if (p.i < p.t.length) p.i++; // a stray closing brace or \right
     }
   } catch (e) {
-    if (!(e instanceof TooDeep)) throw e;
+    if (!(e instanceof TooDeep) && !(e instanceof TooBig)) throw e;
     c = [el('mtext', [src], { class: 'wb-err' })];
   }
   const math = el('math', [row(c.length ? c : [el('mrow')])].map(clean));
@@ -521,10 +768,18 @@ export function latex(src, display = false) {
 }
 
 /**
- * A text box's text: plain text with $inline$ and $$displayed$$ maths (\$ is a dollar).
+ * A text box's text: plain text with $inline$ and $$displayed$$ maths (\$ is a dollar), with
+ * the board's `macros`. A box that holds nothing but definitions shows them (grey).
  * @returns {({text: string} | {math: Node, display: boolean, src: string})[]}
  */
-export function parseRich(src) {
+export function parseRich(src, macros = null) {
+  const segs = splitRich(src);
+  const quiet = segs.some((s) => 'src' in s) && segs.every((s) => ('src' in s ? definitions(tokenize(s.src)).only : !s.text.trim()));
+  return segs.map((s) => ('src' in s ? { math: latex(s.src, s.display, { macros, quiet }), display: s.display, src: s.src } : s));
+}
+
+/** A text box's text cut into plain text and maths: {text} and {src, display}. */
+function splitRich(src) {
   const out = [];
   let text = '';
   let i = 0;
@@ -544,7 +799,7 @@ export function parseRich(src) {
       const body = end < 0 ? '' : src.slice(i + open, end);
       if (end >= 0 && body.trim()) {
         flush();
-        out.push({ math: latex(body, display), display, src: body });
+        out.push({ src: body, display });
         i = end + open;
         // a displayed formula is its own block: the line break after it is its own too
         if (display && src[i] === '\n') i++;

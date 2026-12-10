@@ -1,7 +1,8 @@
 // The page: the only module that touches the DOM. It wires the browser's events to the
 // editor, the editor to the renderer, and boards to the browser's storage.
 
-import { Board, makeItem, plain, newId, changeBounds, MAX_TEXT } from './board.js';
+import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT } from './board.js';
+import { collectMacros, sameMacros, macrosUsed } from './math.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer, rasterize } from './render.js';
 import { TextMeasure } from './textlayer.js';
@@ -254,6 +255,7 @@ async function openBoard(id) {
   unhook = board.onChange((change) => {
     const box = changeBounds(change);
     if (box) renderer.invalidate(box);
+    if ([...change.removed, ...change.added].some(defines)) updateMacros();
     // stamped even with no session (a password board still locked), so that the change wins
     // over the old copies once it is connected
     if (!change.remote) { const entries = replica.local(change); session?.changed(entries); }
@@ -266,6 +268,8 @@ async function openBoard(id) {
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
   applySurface();
   editor.setBoard(board, m.camera ?? centred());
+  macros = collectMacros(board.items.values());
+  renderer.setMacros(macros);
   renderer.forgetBitmaps();
   renderer.invalidateAll();
   localStorage.setItem(LAST, id);
@@ -951,7 +955,7 @@ async function boardSVG(items, look = boardLook()) {
     const blob = await store.getAsset(id);
     if (blob) assets.set(id, await dataURL(blob));
   }
-  return toSVG(items, look, assets);
+  return toSVG(items, look, assets, macros);
 }
 
 /** The pictures among `items` whose bytes this browser does not have (yet). */
@@ -1928,9 +1932,46 @@ function finishEdit() {
   editing = null;
   e.el.remove();
   editor.setEditing(null);
-  const text = e.el.value.replace(/\s+$/, '');
-  const { w, h } = text ? texts.measure(text, e.size) : { w: 0, h: 0 };
-  editor.commitText(e.item, { x: e.x, y: e.y, text, size: e.size, color: e.color, w, h });
+  commitTextBox(e.item, { x: e.x, y: e.y, text: e.el.value.replace(/\s+$/, ''), size: e.size, color: e.color });
+}
+
+// ---- LaTeX macros (math.js): the board's, from its text boxes --------------------
+
+/** The board's macros: those its text boxes define. */
+let macros = new Map();
+
+/** Whether an item may define macros. */
+const defines = (it) => it.kind === 'text' && it.text.includes('newcommand');
+
+/** The board's text boxes changed what they define: draw again those that look different. */
+function updateMacros() {
+  const m = collectMacros(editor.board.items.values());
+  if (sameMacros(m, macros)) return;
+  macros = m;
+  renderer.setMacros(m);
+}
+
+/**
+ * Write text box `old` (or a new one) with `fields` (but w × h), measured with the macros
+ * the board will have then. If it changes what is defined, the other text boxes that look
+ * different are measured again, and changed in the same step. (Other ways definitions
+ * change, by undo, deleting, a peer or a file, leave sizes as they are until the boxes are
+ * edited: they are drawn with room to spare, textRoom.)
+ */
+function commitTextBox(old, fields) {
+  const { text, size } = fields;
+  const others = [...editor.board.items.values()].filter((it) => it.id !== old?.id);
+  const next = collectMacros(text ? [...others, { kind: 'text', id: old?.id ?? '', z: old?.z ?? Infinity, text }] : others);
+  const { w, h } = text ? texts.measure(text, size, next) : { w: 0, h: 0 };
+  const also = [];
+  if (!sameMacros(next, macros)) {
+    for (const it of others) {
+      if (it.kind !== 'text' || macrosUsed(it.text, macros) === macrosUsed(it.text, next)) continue;
+      const r = texts.measure(it.text, it.size, next);
+      if (Math.abs(r.w - it.w) > 0.5 || Math.abs(r.h - it.h) > 0.5) also.push(makeText({ ...it, w: Math.round(r.w * 100) / 100, h: Math.round(r.h * 100) / 100 }));
+    }
+  }
+  return editor.commitText(old, { ...fields, w, h }, also);
 }
 
 // ---- pictures -----------------------------------------------------------------
@@ -2003,9 +2044,7 @@ function onPaste(e) {
       toast(`Only the first ${MAX_TEXT} characters were pasted: a text box holds no more.`, 6000);
     }
     const [x, y] = at ?? toWorld(editor.camera, innerWidth / 2, innerHeight / 2);
-    const size = editor.styles.text.size;
-    const { w, h } = texts.measure(text, size);
-    const item = editor.commitText(null, { x, y, text, size, color: editor.styles.text.color, w, h });
+    const item = commitTextBox(null, { x, y, text, size: editor.styles.text.size, color: editor.styles.text.color });
     if (item) { editor.setTool('lasso'); editor.setSelection([item.id]); }
     return;
   }

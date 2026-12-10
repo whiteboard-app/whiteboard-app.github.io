@@ -71,6 +71,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
   same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
   zoom level. Their size is measured in the DOM (`textlayer.js`) when they are edited.
+- LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
+  (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
+  every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
+  `toSVG`'s `macros`). Expansion is limited (`MAX_EXPANSION_DEPTH`, `MAX_EXPANDED`; past them
+  the formula is an error), since boards are untrusted. `render.js` keys a box's images by
+  the definitions it uses (`macrosUsed`), so a changed definition redraws only those boxes.
+  Committing a text box that changes the definitions re-measures the boxes that look
+  different, in the same step (`commitTextBox` in ui.js); undo, peers and files leave sizes
+  as they are. Files, sharing and merging know nothing of macros: they are text.
 - Items are drawn in `drawOrder` (board.js) — the stacking order (z), except that between
   two pictures highlighter goes under ink and text — on the board and in the .svg alike.
   `Editor.restack` moves the selection to the front / back or one step past what it overlaps.

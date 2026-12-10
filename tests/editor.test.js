@@ -302,6 +302,18 @@ test('committing text adds, changes, keeps unchanged, and deletes when emptied',
   assert.equal(ed.board.size, 0);
 });
 
+test('a text box committed with others it changed (measured again for its macros) is one step', () => {
+  const ed = setup();
+  const user = ed.commitText(null, { x: 0, y: 100, text: '$\\R$', size: 24, color: '#000000', w: 10, h: 30 });
+  const steps = ed.board.undoStack.length;
+  const def = ed.commitText(null, { x: 0, y: 0, text: '$\\newcommand{\\R}{\\mathbb{R}}$', size: 24, color: '#000000', w: 200, h: 20 }, [makeText({ ...user, w: 14 })]);
+  assert.equal(ed.board.undoStack.length, steps + 1);
+  assert.equal(ed.board.get(user.id).w, 14);
+  ed.board.undo();
+  assert.equal(ed.board.get(user.id).w, 10);
+  assert.ok(!ed.board.get(def.id));
+});
+
 test('pictures go in the middle of the view, at most most of the window, and are selected', () => {
   const ed = setup();
   const [a, b] = ed.insertImages([{ asset: 'a'.repeat(64), w: 4000, h: 2000 }, { asset: 'b'.repeat(64), w: 100, h: 100 }]);

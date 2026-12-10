@@ -9,8 +9,8 @@
 
 import { parseRich, MATHML } from './math.js';
 
-/** Build the text box's content: text nodes, and <math> elements from the trees. */
-export function buildContent(doc, text) {
+/** Build the text box's content: text nodes, and <math> elements from the trees; `macros`: the board's. */
+export function buildContent(doc, text, macros = null) {
   const frag = doc.createDocumentFragment();
   const build = (n) => {
     if (typeof n === 'string') return doc.createTextNode(n);
@@ -19,7 +19,7 @@ export function buildContent(doc, text) {
     for (const c of n.c) e.append(build(c));
     return e;
   };
-  for (const seg of parseRich(text)) frag.append('text' in seg ? doc.createTextNode(seg.text) : build(seg.math));
+  for (const seg of parseRich(text, macros)) frag.append('text' in seg ? doc.createTextNode(seg.text) : build(seg.math));
   return frag;
 }
 
@@ -32,10 +32,10 @@ export class TextMeasure {
     root.append(this.probe);
   }
 
-  /** The size a text box of `text` at font size `size` takes, in world units. */
-  measure(text, size) {
+  /** The size a text box of `text` at font size `size` takes, in world units, with the board's `macros`. */
+  measure(text, size, macros = null) {
     this.probe.style.fontSize = `${size}px`;
-    this.probe.replaceChildren(buildContent(document, text));
+    this.probe.replaceChildren(buildContent(document, text, macros));
     const r = this.probe.getBoundingClientRect();
     this.probe.replaceChildren();
     return { w: Math.ceil(r.width), h: Math.ceil(r.height) };

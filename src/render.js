@@ -13,7 +13,8 @@
 // Items are drawn in drawOrder (board.js): as stacked, highlighter under ink. Text boxes are
 // drawn as pictures too: each is an SVG whose <foreignObject> holds its HTML and MathML (the
 // same markup as in the exported file), which the browser draws as an image — once per zoom
-// level, kept.
+// level, kept, under the board's LaTeX macros the box uses (math.js's macrosUsed): a changed
+// definition draws again only the boxes that use it.
 //
 // Browser only (canvas); the geometry it draws is tested in geometry.test.js.
 
@@ -22,6 +23,7 @@ import { viewRect } from './camera.js';
 import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT } from './svgfile.js';
 import { lookOf, inkOn, highlightOn } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
+import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
 import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
 
@@ -51,6 +53,24 @@ const DETAIL_SCALE = 0.35;
 const simpleCache = new WeakMap();
 const textCache = new WeakMap();
 const thumbTextCache = new WeakMap();
+const usesCache = new WeakMap();
+
+/** The images of a text box kept in `cache` (key → {img}), as drawn with the macros it uses now. */
+function textEntries(cache, it, macros) {
+  const uses = usesOf(it, macros);
+  let m = cache.get(it);
+  if (!m || m.uses !== uses) cache.set(it, (m = { uses, images: new Map() }));
+  return m.images;
+}
+
+/** What of `macros` text box `it` uses (macrosUsed), kept for the last macros asked about. */
+function usesOf(it, macros) {
+  const hit = usesCache.get(it);
+  if (hit?.macros === macros) return hit.uses;
+  const uses = macrosUsed(it.text, macros);
+  usesCache.set(it, { macros, uses });
+  return uses;
+}
 /** The item as a plain polyline for drawing at `scale` (a power of two). */
 function simpleOf(item, scale) {
   let m = simpleCache.get(item);
@@ -126,6 +146,17 @@ export class Renderer {
     this.bitmaps = new Map();
     /** @type {(id: string) => Promise<Blob|undefined>} */
     this.loadAsset = async () => undefined;
+    /** the board's LaTeX macros (math.js's collectMacros) */
+    this.macros = new Map();
+  }
+
+  /** The board's macros changed: draw again the text boxes whose look they change. */
+  setMacros(macros) {
+    const old = this.macros;
+    this.macros = macros;
+    for (const it of this.editor.board.items.values()) {
+      if (it.kind === 'text' && usesOf(it, old) !== usesOf(it, macros)) this.invalidate(it.bbox);
+    }
   }
 
   /** A picture's bitmap, or null while it is being loaded (its tiles are drawn again then). */
@@ -194,8 +225,7 @@ export class Renderer {
   textImage(it, scale) {
     // a power of two, and no bigger than 4096 pixels a side
     const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(...textRoom(it), 1))));
-    let m = textCache.get(it);
-    if (!m) textCache.set(it, (m = new Map()));
+    const m = textEntries(textCache, it, this.macros);
     const key = `${this.surface}:${s}`;
     const hit = m.get(key);
     if (hit) return hit.img;
@@ -203,7 +233,7 @@ export class Renderer {
     m.set(key, entry);
     const [w, h] = textRoom(it);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
+      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface), this.macros)}</foreignObject></svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const img = new Image();
     img.src = url;
@@ -220,8 +250,7 @@ export class Renderer {
    * unreadable in Chrome, so this one is loaded from a data: URL, as `rasterize` does.
    */
   #thumbText(it) {
-    let m = thumbTextCache.get(it);
-    if (!m) thumbTextCache.set(it, (m = new Map()));
+    const m = textEntries(thumbTextCache, it, this.macros);
     const hit = m.get(this.surface);
     if (hit) return hit.img;
     const entry = { img: null };
@@ -229,7 +258,7 @@ export class Renderer {
     const [w, h] = textRoom(it);
     const s = Math.min(2, 1024 / Math.max(w, h, 1));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
+      `<style>${TEXT_CSS}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface), this.macros)}</foreignObject></svg>`;
     const img = new Image();
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     img.decode().then(() => { entry.img = img; }).catch((err) => console.warn('text box not drawn:', err));

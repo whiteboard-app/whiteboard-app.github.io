@@ -10,7 +10,7 @@
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
 import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
-import { parseRich, toXML, esc } from './math.js';
+import { parseRich, toXML, esc, collectMacros } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
 export const FORMAT = 'whiteboard';
@@ -22,7 +22,7 @@ export const TEXT_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", R
 export const MATH_FONT = '"Latin Modern Math", "STIX Two Math", "Cambria Math", math';
 export const TEXT_LINE_HEIGHT = 1.3;
 /** How text boxes' maths is laid out: the same on the board (render.js), in files and in app.css. */
-export const TEXT_CSS = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
+export const TEXT_CSS = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}.wb-def{color:#868e96;font-size:0.7em}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 const MAX_ITEMS = 200000;
@@ -33,9 +33,12 @@ const ASSET = /^[0-9a-f]{64}$/;
 const xml = esc;
 const num = (v) => String(Math.round(v * 100) / 100);
 
-/** A text box as XHTML; `color`: as it is shown (surface.js's inkOn), its own by default. */
-export function textXHTML(it, color = it.color) {
-  const parts = parseRich(it.text).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
+/**
+ * A text box as XHTML; `color`: as it is shown (surface.js's inkOn), its own by default;
+ * `macros`: the board's (math.js's collectMacros).
+ */
+export function textXHTML(it, color = it.color, macros = null) {
+  const parts = parseRich(it.text, macros).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
   const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${color};white-space:pre;margin:0;padding:1px`;
   return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
 }
@@ -54,8 +57,10 @@ export function boardBox(items) {
  * @param {{name?: string, background?: string, surface?: string}} meta  `surface`: paper or
  *   blackboard (surface.js), which the board and its ink are drawn for
  * @param {Map<string, string>} assets  asset id → data: URL, for the pictures among the items
+ * @param {Map<string, object>} macros  the board's LaTeX macros (those of `items` by default:
+ *   a part of a board is given the whole board's)
  */
-export function toSVG(items, { name = 'whiteboard', background = 'none', surface = 'paper' } = {}, assets = new Map()) {
+export function toSVG(items, { name = 'whiteboard', background = 'none', surface = 'paper' } = {}, assets = new Map(), macros = collectMacros(items)) {
   const look = lookOf(surface);
   const [x, y, w, h] = boardBox(items);
   const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, ...(surface !== 'paper' && { surface }), items: items.map(plain) })
@@ -84,7 +89,7 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
     }
     if (it.kind === 'text') {
       const turn = it.rot ? ` transform="rotate(${num(it.rot)} ${num(it.x)} ${num(it.y)})"` : '';
-      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
+      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface), macros)}</foreignObject>`);
       continue;
     }
     const hl = it.tool === 'highlighter';

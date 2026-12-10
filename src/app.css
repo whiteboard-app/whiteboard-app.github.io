@@ -134,6 +134,7 @@ a { color: var(--ink-soft); }
 mtd.wb-left { text-align: left; }
 mtd.wb-right { text-align: right; }
 .wb-err { color: #c62f2f; }
+.wb-def { color: #868e96; font-size: 0.7em; }
 
 .texteditor {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;

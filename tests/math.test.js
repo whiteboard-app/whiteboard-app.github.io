@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { latex, parseRich, toXML, alphabet, tokenize } from '../src/math.js';
+import { latex, parseRich, toXML, alphabet, tokenize, collectMacros, sameMacros, macrosUsed } from '../src/math.js';
 
 const m = (src, display = false) => toXML(latex(src, display)).replace(/^<math[^>]*>|<\/math>$/g, '');
 
@@ -135,4 +135,70 @@ test('text is escaped, without the characters XML cannot hold', () => {
   assert.equal(toXML(latex('\\text{\uDC00😀\uD83D\uD83D😀}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>😀😀</mtext></math>');
   assert.doesNotMatch(readFileSync(new URL('../src/math.js', import.meta.url), 'utf8'), /\(\?<[=!]/, 'no lookbehind: Safari before 16.4 cannot parse it');
   assert.equal(toXML(latex('\\text{😀}')), '<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>😀</mtext></math>');
+});
+
+const box = (text, z = 1, id = `b${z}`) => ({ kind: 'text', id, z, text });
+
+test('macros: \\newcommand and \\renewcommand, with and without arguments', () => {
+  const macros = collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}} \\newcommand\\abs[1]{\\left|#1\\right|}$'), box('$\\renewcommand{\\vec}[1]{\\mathbf{#1}}$ and $\\newcommand{\\pair}[2]{(#1, #2)}$', 2)]);
+  assert.deepEqual([...macros.keys()], ['R', 'abs', 'vec', 'pair']);
+  const mm = (src) => toXML(latex(src, false, { macros })).replace(/^<math[^>]*>|<\/math>$/g, '');
+  assert.equal(mm('\\R'), m('\\mathbb{R}'));
+  assert.equal(mm('\\abs{x+1}'), m('\\left|x+1\\right|'));
+  assert.equal(mm('\\abs x y'), m('\\left|x\\right| y'), 'an argument without braces is one token');
+  assert.equal(mm('\\abs12'), m('\\left|1\\right|2'), 'or one digit');
+  assert.equal(mm('\\vec v'), m('\\mathbf{v}'));
+  assert.equal(mm('\\pair{\\R}{\\abs{a}}'), m('(\\mathbb{R}, \\left|a\\right|)'), 'what a macro makes is expanded again');
+  assert.equal(mm('\\vec{\\frac12}'), m('\\mathbf{\\frac12}'));
+  assert.equal(mm('\\foo'), '<mtext class="wb-err">\\foo</mtext>', 'what is not defined is still an error');
+});
+
+test('macros: the definitions are taken in stacking order, the same whatever the order given', () => {
+  const a = box('$\\newcommand{\\x}{1}$', 5, 'a'), b = box('$\\newcommand{\\x}{2}$', 3, 'b'), c = box('$\\renewcommand{\\x}{3}$', 5, 'c');
+  for (const items of [[a, b, c], [c, b, a], [b, c, a]]) assert.equal(collectMacros(items).get('x').sig, '0:3');
+  assert.equal(collectMacros([a, b]).get('x').sig, '0:1');
+});
+
+test('macros: what cannot be defined is shown in red, and not defined', () => {
+  for (const bad of ['\\newcommand{\\frac}{x}', '\\newcommand{\\alpha}{x}', '\\renewcommand{\\text}{x}', '\\newcommand{\\newcommand}{x}',
+    '\\newcommand{x}{y}', '\\newcommand{\\a}[0]{x}', '\\newcommand{\\a}[10]{x}', '\\newcommand{\\a}[1]{#2}', '\\newcommand{\\a}', '\\newcommand{\\a b}{x}']) {
+    assert.equal(collectMacros([box(`$${bad}$`)]).size, 0, bad);
+    assert.match(m(bad), /^<mtext class="wb-err">\\(re)?newcommand/, bad);
+  }
+  assert.equal(collectMacros([box('$\\renewcommand{\\frac}[2]{#2/#1}$')]).get('frac').n, 2, 'a known command may be renewed');
+});
+
+test('macros: a definition is drawn as nothing; in a box of nothing but definitions, as its source, grey', () => {
+  const x = (text) => parseRich(text).map((s) => ('text' in s ? s.text : toXML(s.math).replace(/^<math[^>]*>|<\/math>$/g, '')));
+  assert.deepEqual(x('$\\newcommand{\\R}{\\mathbb{R}}$ reals: $\\R$')[0], '<mrow></mrow>');
+  assert.deepEqual(x('$\\newcommand{\\R}{\\mathbb{R}}$\n$$\\newcommand\\abs[1]{|#1|}$$'),
+    ['<mtext class="wb-def">\\newcommand{\\R}{\\mathbb{R}}</mtext>', '\n', '<mtext class="wb-def">\\newcommand\\abs[1]{|#1|}</mtext>']);
+  assert.deepEqual(x('$\\newcommand{\\frac}{x}$ hi')[0], '<mtext class="wb-err">\\newcommand{\\frac}{x}</mtext>');
+});
+
+test('macros: arguments in \\text, and a macro inside an argument', () => {
+  const macros = collectMacros([box('$\\newcommand{\\note}[1]{\\text{see #1}} \\newcommand{\\sq}[1]{{#1}^2}$')]);
+  assert.equal(toXML(latex('\\note{p. 3}', false, { macros })), toXML(latex('\\text{see p. 3}')));
+  assert.equal(toXML(latex('\\sq{\\sq{x}}', false, { macros })), toXML(latex('{{{x}^2}}^2')));
+});
+
+test('macros: an untrusted board cannot make expansion run away', () => {
+  const macros = collectMacros([box('$\\newcommand{\\loop}{x\\loop} \\newcommand{\\self}{\\self} \\newcommand{\\two}{\\two\\two} \\newcommand{\\nine}[1]{#1#1#1#1#1#1#1#1#1}$')]);
+  for (const src of ['\\loop', '\\self', '\\two', '\\nine{\\nine{\\nine{\\nine{\\nine{x}}}}}', '\\nine{'.repeat(30) + 'x']) {
+    const t = Date.now();
+    assert.match(toXML(latex(src, false, { macros })), /^<math[^>]*><mtext class="wb-err">/, src);
+    assert.ok(Date.now() - t < 1000, src);
+  }
+  assert.doesNotMatch(toXML(latex('\\nine{\\nine{x}}', false, { macros })), /wb-err/, 'within the limits it works');
+});
+
+test('macros: which a text box uses, for knowing when to draw it again', () => {
+  const macros = collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}} \\newcommand{\\Rn}{\\R^n} \\newcommand{\\C}{\\mathbb{C}}$')]);
+  assert.equal(macrosUsed('$\\Rn$', macros), 'R=0:\\mathbb{R}\nRn=0:\\R^n', 'through other macros too');
+  assert.equal(macrosUsed('no maths \\R', macros), '');
+  assert.equal(macrosUsed('$x$', macros), '');
+  const after = collectMacros([box('$\\newcommand{\\R}{\\mathbf{R}} \\newcommand{\\Rn}{\\R^n} \\newcommand{\\C}{\\mathbb{C}}$')]);
+  assert.notEqual(macrosUsed('$\\Rn$', macros), macrosUsed('$\\Rn$', after));
+  assert.equal(macrosUsed('$\\C$', macros), macrosUsed('$\\C$', after));
+  assert.ok(!sameMacros(macros, after) && sameMacros(macros, collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}}\\newcommand{\\Rn}{\\R^n}\\newcommand{\\C}{\\mathbb{C}}$')])));
 });
