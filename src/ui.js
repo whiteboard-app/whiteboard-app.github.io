@@ -1,7 +1,7 @@
 // The page: the only module that touches the DOM. It wires the browser's events to the
 // editor, the editor to the renderer, and boards to the browser's storage.
 
-import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT } from './board.js';
+import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
 import { collectMacros, sameMacros, macrosUsed } from './math.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer, rasterize } from './render.js';
@@ -28,6 +28,7 @@ import { Presenters, viewField } from './follow.js';
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
+import { slides, step, slideCamera, slideIn } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -227,6 +228,8 @@ function setSurface(s) {
 async function openBoard(id) {
   // a text being typed, or a stroke being drawn, goes to the board it was made on, and is saved
   finishEdit();
+  finishRename();
+  stopShow();
   editor.pointerCancel();
   await flush();
   await makeThumb(); // the board left
@@ -1063,6 +1066,183 @@ function updateExport() {
   $('exportSelection').hidden = !editor.selection.size;
 }
 
+// ---- slides (frames.js) ----------------------------------------------------------
+
+/** The slide show: the slide shown (its frame's id), whether it went full screen, and the tool before; null when not presenting. */
+let show = null;
+
+/** The board's slides, in order. */
+const slideList = () => slides(editor.board.frames());
+
+function toggleSlides(open = $('slidesPanel').hidden) {
+  $('slidesPanel').hidden = !open;
+  $('slidesBtn').setAttribute('aria-expanded', String(open));
+  if (open) fillSlides();
+}
+
+/** The slides panel: each slide, to go to, move up or down, or present from. */
+function fillSlides() {
+  const list = slideList();
+  const ro = readOnly();
+  const at = slideIn(list, viewRect(editor.camera, editor.width, editor.height));
+  const small = (text, title, onClick, disabled = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'icon';
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  $('slideList').replaceChildren(...list.map((f, k) => {
+    const li = document.createElement('li');
+    if (k === at) li.className = 'current';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'go';
+    go.textContent = f.name || 'Untitled slide';
+    go.title = 'go to this slide';
+    go.addEventListener('click', () => toSlide(f));
+    li.append(
+      go,
+      small('↑', 'move up', () => editor.moveSlide(f.id, k - 1), ro || k === 0),
+      small('↓', 'move down', () => editor.moveSlide(f.id, k + 1), ro || k === list.length - 1),
+      small('▶', 'present from this slide', () => startShow(f)),
+    );
+    return li;
+  }));
+  $('slidesNone').hidden = list.length > 0;
+  $('slidesPresent').disabled = !list.length;
+}
+
+/** The room the controls take over the board while presenting: [top, bottom] in pixels. */
+function slideRoom() {
+  let top = 0, bottom = 0;
+  for (const el of [document.querySelector('.toolbar'), $('slideBar')]) {
+    if (!el || el.hidden) continue;
+    // at the top or at the bottom (the toolbar goes down in a narrow window)
+    const r = el.getBoundingClientRect();
+    if (r.top + r.bottom < innerHeight) top = Math.max(top, r.bottom + 4);
+    else bottom = Math.max(bottom, innerHeight - r.top + 4);
+  }
+  return { top, bottom };
+}
+
+/** Show slide `f`, as big as it fits between the controls. */
+function toSlide(f) {
+  editor.setCamera(slideCamera(f, editor.width, editor.height, slideRoom()));
+  if (!$('slidesPanel').hidden) fillSlides();
+}
+
+/** Present the slides, from `from` (a frame) or the first: full screen, with only the writing tools and the slide bar. */
+function startShow(from = null) {
+  const list = slideList();
+  if (!list.length) { toast('No slides yet: draw a frame with the frame tool (F).'); return; }
+  finishEdit();
+  finishRename();
+  toggleSlides(false);
+  toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false);
+  const tool = editor.tool;
+  show = { id: (from ?? list[0]).id, full: false, tool };
+  // the tools left while presenting: pen, highlighter, eraser, laser
+  if (!['pen', 'highlighter', 'eraser', 'laser'].includes(tool)) editor.setTool(readOnly() ? 'laser' : 'pen');
+  document.body.classList.add('slideshow');
+  renderer.labels = false; // the slides' names are not shown on them
+  $('slideBar').hidden = false;
+  const el = document.documentElement;
+  if (el.requestFullscreen && !document.fullscreenElement) {
+    el.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (show) show.full = true; }).catch(() => { /* not allowed here: in the window */ });
+  }
+  showSlide();
+}
+
+/** Show the slide the show is at (or, if it is gone, the first). */
+function showSlide() {
+  if (!show) return;
+  const list = slideList();
+  const f = list.find((it) => it.id === show.id) ?? list[0];
+  if (!f) { stopShow(); return; }
+  show.id = f.id;
+  toSlide(f);
+  updateSlideCount(list);
+}
+
+function updateSlideCount(list = slideList()) {
+  if (!show) return;
+  const k = list.findIndex((it) => it.id === show.id);
+  $('slideCount').textContent = k < 0 ? `– / ${list.length}` : `${k + 1} / ${list.length}`;
+  $('slidePrev').disabled = k <= 0;
+  $('slideNext').disabled = k < 0 || k >= list.length - 1;
+}
+
+/** Go to the 'next', 'previous', 'first' or 'last' slide. */
+function goSlide(how) {
+  if (!show) return;
+  const list = slideList();
+  const k = step(list.findIndex((it) => it.id === show.id), list.length, how);
+  if (k < 0) { stopShow(); return; }
+  show.id = list[k].id;
+  showSlide();
+}
+
+function stopShow() {
+  if (!show) return;
+  const { tool } = show;
+  show = null;
+  document.body.classList.remove('slideshow');
+  renderer.labels = true;
+  renderer.request();
+  $('slideBar').hidden = true;
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  if (editor.tool !== tool && !(readOnly() && !['pan', 'laser'].includes(tool))) editor.setTool(tool);
+}
+
+// ---- a frame's name ------------------------------------------------------------
+
+/** The frame being renamed: its id and the input. */
+let renaming = null;
+
+function placeRename() {
+  const f = editor.board.get(renaming.id);
+  if (!f) { finishRename(); return; }
+  const [sx, sy] = toScreen(editor.camera, f.x, f.y);
+  renaming.el.style.left = `${sx}px`;
+  renaming.el.style.top = `${sy - 2}px`;
+}
+
+/** Rename frame `f`: a small input where its name is; Enter or a click elsewhere keeps it, Esc does not. */
+function startRename(f) {
+  finishRename();
+  if (readOnly()) return;
+  const el = document.createElement('input');
+  el.type = 'text';
+  el.className = 'framename';
+  el.maxLength = MAX_FRAME_NAME;
+  el.spellcheck = false;
+  el.value = f.name;
+  el.setAttribute('aria-label', 'the slide\'s name');
+  renaming = { id: f.id, el, cancel: false };
+  placeRename();
+  document.body.append(el);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && renaming) renaming.cancel = true;
+    if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); el.blur(); }
+  });
+  el.addEventListener('blur', () => finishRename());
+  setTimeout(() => { el.focus(); el.select(); }, 0);
+}
+
+function finishRename() {
+  if (!renaming) return;
+  const r = renaming;
+  renaming = null;
+  r.el.remove();
+  // an empty name keeps the old one
+  if (!r.cancel && r.el.value.trim()) editor.renameFrame(r.id, r.el.value);
+}
+
 /** Keep a picture read from a file under the SHA-256 of its bytes. @returns that id */
 async function keepAsset({ type, base64 }) {
   const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
@@ -1820,7 +2000,7 @@ function updateToolbar() {
       button('icon', 'copy as picture (Ctrl+Shift+C)', false, copyPicture, icon(['M4 6h16v12H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M15.5 9.5h.01'])),
     );
   }
-  if (editor.tool === 'laser' || editor.tool === 'pan' || editor.tool === 'space') {
+  if (editor.tool === 'laser' || editor.tool === 'pan' || editor.tool === 'space' || editor.tool === 'frame') {
     custom.hidden = true;
     toggleColor(false);
     $('swatches').replaceChildren();
@@ -2132,6 +2312,7 @@ function wireCanvas(canvas) {
       toggleExport(false);
       toggleColor(false);
       toggleGitHub(false);
+      toggleSlides(false);
       document.activeElement?.blur?.();
     }
     run(actions, e);
@@ -2139,14 +2320,15 @@ function wireCanvas(canvas) {
   canvas.addEventListener('pointermove', (e) => {
     run(touches.move(point(e)), e);
     sendAwareness();
-    if (touches.owner === null && e.pointerType !== 'touch' && (editor.tool === 'lasso' || editor.tool === 'text')) {
-      // over what a drag would move: the selection, a text box or picture (in the text tool a
-      // picture only: a text box there is clicked to be edited)
-      const box = editor.tool === 'lasso' ? editor.selectionBox() : null;
+    if (touches.owner === null && e.pointerType !== 'touch' && ['lasso', 'text', 'frame'].includes(editor.tool)) {
+      // over what a drag would move: the selection, a frame's name, a text box or picture (in
+      // the text tool a picture only: a text box there is clicked to be edited)
+      const box = editor.tool === 'lasso' && !editor.framesOnly() ? editor.selectionBox() : null;
       const [wx, wy] = editor.pointer;
       const inBox = !!box && wx >= box[0] && wx <= box[2] && wy >= box[1] && wy <= box[3];
-      const hit = inBox ? null : editor.movableAt(e.clientX, e.clientY);
-      const over = inBox || (!!hit && (editor.tool === 'lasso' || hit.kind === 'image'));
+      const label = editor.tool !== 'text' && !inBox && !!editor.frameLabelAt(e.clientX, e.clientY);
+      const hit = inBox || label || editor.tool === 'frame' ? null : editor.movableAt(e.clientX, e.clientY);
+      const over = inBox || label || (!!hit && (editor.tool === 'lasso' || hit.kind === 'image'));
       const handle = editor.handleAt(e.clientX, e.clientY);
       if (over !== overSelection || handle !== overHandle) { overSelection = over; overHandle = handle; updateCursor(); }
     }
@@ -2216,6 +2398,12 @@ function onKeyDown(e) {
     return;
   }
   if (e.altKey) return;
+  if (show) {
+    // presenting: the keys a clicker sends, and Esc
+    const how = { ArrowRight: 'next', ArrowDown: 'next', PageDown: 'next', ' ': 'next', Enter: 'next', ArrowLeft: 'previous', ArrowUp: 'previous', PageUp: 'previous', Backspace: 'previous', Home: 'first', End: 'last' }[e.key];
+    if (how) return act(() => goSlide(e.shiftKey && e.key === ' ' ? 'previous' : how));
+    if (e.key === 'Escape') return act(stopShow);
+  }
   if (e.key === ' ') {
     e.preventDefault();
     if (!e.repeat) { editor.spacePan = true; updateCursor(); }
@@ -2223,8 +2411,10 @@ function onKeyDown(e) {
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
-  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false); return act(() => editor.clearSelection()); }
-  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', i: 'space', k: 'laser' };
+  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false); toggleSlides(false); return act(() => editor.clearSelection()); }
+  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', i: 'space', f: 'frame', k: 'laser' };
+  // presenting: only the tools it shows
+  if (show && !['pen', 'highlighter', 'eraser', 'laser'].includes(tools[k])) return;
   if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
 
@@ -2237,6 +2427,7 @@ function onKeyUp(e) {
 function resize() {
   editor.setViewport(innerWidth, innerHeight);
   renderer.resize(innerWidth, innerHeight, devicePixelRatio || 1);
+  if (show) showSlide(); // the slide, fitted to the new size (full screen, say)
   if (following) updateFollow(); // the presenter's view, fitted to the new size
   else if (presenting !== null) sendAwareness();
 }
@@ -2260,7 +2451,7 @@ export function start() {
   };
   editor.on((kind, data) => {
     if (kind === 'view') {
-      renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor();
+      renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); if (renaming) placeRename();
       // looking around while following: no longer following
       if (following && editor.camera !== followCam) stopFollowing();
       if (presenting !== null) sendAwareness();
@@ -2270,8 +2461,13 @@ export function start() {
       if (editor.gesture?.kind === 'space') updateCursor();
     }
     else if (kind === 'hidden') renderer.invalidate(data);
-    else if (kind === 'history') updateHistory();
+    else if (kind === 'history') {
+      updateHistory();
+      if (!$('slidesPanel').hidden) fillSlides();
+      if (show) updateSlideCount();
+    }
     else if (kind === 'edit') startEdit(data);
+    else if (kind === 'rename') startRename(data.item);
     if (kind === 'tool' || kind === 'style' || kind === 'selection') updateToolbar();
     if (kind === 'selection') updateExport();
   });
@@ -2318,6 +2514,13 @@ export function start() {
   $('zoomOut').addEventListener('click', () => editor.zoomBy(0.8));
   $('zoomLabel').addEventListener('click', () => editor.zoomTo(1));
   $('zoomFit').addEventListener('click', () => editor.zoomToFit());
+  $('slidesBtn').addEventListener('click', () => { toggleExport(false); toggleShare(false); toggleGitHub(false); toggleSlides(); });
+  $('slidesPresent').addEventListener('click', () => startShow());
+  $('slidePrev').addEventListener('click', () => goSlide('previous'));
+  $('slideNext').addEventListener('click', () => goSlide('next'));
+  $('slideEnd').addEventListener('click', stopShow);
+  // leaving full screen (Esc, which the page is not told of) ends the show
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && show?.full) stopShow(); });
   $('background').addEventListener('change', (e) => {
     renderer.background = e.target.value;
     renderer.request();

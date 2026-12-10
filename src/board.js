@@ -21,7 +21,11 @@ import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
  * @typedef {Readonly<{kind: 'image', id: string, x: number, y: number, w: number, h: number,
  *   rot: number, asset: string, z: number, bbox: BBox}>} Image
  *   `asset`: the SHA-256 of the picture's bytes, kept apart (store.js); `rot` as for text
- * @typedef {Stroke | Text | Image} Item
+ * @typedef {Readonly<{kind: 'frame', id: string, x: number, y: number, w: number, h: number,
+ *   name: string, order: number, z: number, bbox: BBox}>} Frame
+ *   a slide (frames.js): (x, y) its top-left corner, never turned; `order` places it among the
+ *   slides
+ * @typedef {Stroke | Text | Image | Frame} Item
  */
 
 const HISTORY = 500;
@@ -31,6 +35,8 @@ const HISTORY = 500;
 export const MAX_STROKE_SIZE = 1000;
 export const MAX_TEXT_SIZE = 10000;
 export const MAX_TEXT = 20000;
+export const MAX_FRAME_SIZE = 1e6;
+export const MAX_FRAME_NAME = 200;
 const MIN_SIZE = 0.01;
 
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -111,19 +117,26 @@ export function makeImage({ id = newId(), x, y, w, h, asset, rot = 0, z = 0 }) {
   return Object.freeze({ kind: 'image', id, x, y, w, h, rot, asset, z, bbox: turnedBox(x, y, w, h, rot) });
 }
 
+/** @returns {Frame} */
+export function makeFrame({ id = newId(), x, y, w, h, name = '', order = 0, z = 0 }) {
+  return Object.freeze({ kind: 'frame', id, x, y, w, h, name, order, z, bbox: [x, y, x + w, y + h] });
+}
+
 /** An item of any kind from its fields (a stored record has no `kind` if it is a stroke). */
 export function makeItem(r) {
   switch (r.kind ?? 'stroke') {
     case 'stroke': return makeStroke(r);
     case 'text': return makeText(r);
     case 'image': return makeImage(r);
+    case 'frame': return makeFrame(r);
   }
   throw new Error(`unknown kind of item ${r.kind}`);
 }
 
 /**
  * The item scaled by `f`, turned by `rot` degrees and moved by (tx, ty): each point p goes to
- * f·R(rot)·p + t. Strokes get thicker and text bigger with the scale. Keeps the id.
+ * f·R(rot)·p + t. Strokes get thicker and text bigger with the scale. A frame stays upright:
+ * its middle goes where the change takes it, and its size is scaled. Keeps the id.
  * @template {Item} T @param {T} item @returns {T}
  */
 export function transformItem(item, f, tx, ty, rot = 0) {
@@ -140,6 +153,11 @@ export function transformItem(item, f, tx, ty, rot = 0) {
       return /** @type {T} */ (makeText({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, size: scaled(item.size, f, MAX_TEXT_SIZE), w: r2(item.w * f), h: r2(item.h * f) }));
     case 'image':
       return /** @type {T} */ (makeImage({ ...item, x: X(item.x, item.y), y: Y(item.x, item.y), rot: item.rot + rot, w: r2(item.w * f) || MIN_SIZE, h: r2(item.h * f) || MIN_SIZE }));
+    case 'frame': {
+      const w = Math.min(MAX_FRAME_SIZE, r2(item.w * f) || MIN_SIZE), h = Math.min(MAX_FRAME_SIZE, r2(item.h * f) || MIN_SIZE);
+      const cx = item.x + item.w / 2, cy = item.y + item.h / 2;
+      return /** @type {T} */ (makeFrame({ ...item, x: r2(X(cx, cy) - w / 2), y: r2(Y(cx, cy) - h / 2), w, h }));
+    }
   }
   return item;
 }
@@ -153,6 +171,7 @@ export function plain(it) {
     // `rot` only when turned: what was not turned is kept as before
     case 'text': { const { id, x, y, text, size, color, w, h, rot, z } = it; return { kind: 'text', id, x, y, text, size, color, w, h, ...(rot && { rot }), z }; }
     case 'image': { const { id, x, y, w, h, rot, asset, z } = it; return { kind: 'image', id, x, y, w, h, ...(rot && { rot }), asset, z }; }
+    case 'frame': { const { id, x, y, w, h, name, order, z } = it; return { kind: 'frame', id, x, y, w, h, name, order, z }; }
     default: { const { id, tool, color, size, pts, z } = it; return { kind: 'stroke', id, tool, color, size, pts, z }; }
   }
 }
@@ -178,12 +197,16 @@ export class Board {
 
   /** the pictures' z, in order (for drawQuery), or null when they changed */
   #pictureZs = null;
+  /** the frames, or null when they changed */
+  #frames = null;
 
   get size() { return this.items.size; }
   get(id) { return this.items.get(id); }
   has(id) { return this.items.has(id); }
   /** All items, bottom to top. */
   all() { return [...this.items.values()].sort(byZ); }
+  /** The frames (slides: frames.js), bottom to top. @returns {Frame[]} */
+  frames() { return (this.#frames ??= [...this.items.values()].filter((it) => it.kind === 'frame').sort(byZ)); }
 
   /** The items whose box meets `rect`, bottom to top. @param {BBox} rect */
   query(rect) {
@@ -199,9 +222,9 @@ export class Board {
     // drawOrder's runs are parted by pictures: an item's run is how many pictures are below it
     const zs = (this.#pictureZs ??= [...this.items.values()].filter((it) => it.kind === 'image').map((it) => it.z).sort((a, b) => a - b));
     const run = (z) => { let lo = 0, hi = zs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (zs[m] < z) lo = m + 1; else hi = m; } return lo; };
-    // in a run: highlighter, then ink and text, then the picture that ends it
+    // in a run: highlighter, then ink and text, then the picture that ends it; frames first of all
     const kind = (it) => (it.kind === 'image' ? 2 : it.kind === 'stroke' && it.tool === 'highlighter' ? 0 : 1);
-    const key = new Map(this.query(rect).map((it) => [it, run(it.z) * 3 + kind(it)]));
+    const key = new Map(this.query(rect).map((it) => [it, it.kind === 'frame' ? -1 : run(it.z) * 3 + kind(it)]));
     return [...key.keys()].sort((a, b) => key.get(a) - key.get(b) || a.z - b.z);
   }
 
@@ -310,6 +333,7 @@ export class Board {
 
   #put(it) {
     if (it.kind === 'image') this.#pictureZs = null;
+    if (it.kind === 'frame') this.#frames = null;
     this.items.set(it.id, it);
     this.index.insert(it.id, it.bbox);
     if (it.z > this.maxZ) this.maxZ = it.z;
@@ -318,6 +342,7 @@ export class Board {
   #apply(removed, added, remote = false) {
     for (const it of removed) {
       if (it.kind === 'image') this.#pictureZs = null;
+      if (it.kind === 'frame') this.#frames = null;
       this.items.delete(it.id); this.index.remove(it.id);
     }
     for (const it of added) this.#put(it);
@@ -336,16 +361,18 @@ function whole({ before, after }) {
 }
 
 /**
- * The order to draw items in (they come bottom to top): as stacked, except that highlighter
- * goes under ink and text — between two pictures, the highlighter strokes first. So a
- * highlight never covers writing, but does cover a picture beneath it.
+ * The order to draw items in (they come bottom to top): frames first, under everything; then
+ * as stacked, except that highlighter goes under ink and text — between two pictures, the
+ * highlighter strokes first. So a highlight never covers writing, but does cover a picture
+ * beneath it.
  * @param {Item[]} items  bottom to top
  */
 export function drawOrder(items) {
-  const out = [];
+  const out = items.filter((it) => it.kind === 'frame');
   let marks = [], rest = [];
   const flush = () => { out.push(...marks, ...rest); marks = []; rest = []; };
   for (const it of items) {
+    if (it.kind === 'frame') continue;
     if (it.kind === 'image') { flush(); out.push(it); }
     else if (it.kind === 'stroke' && it.tool === 'highlighter') marks.push(it);
     else rest.push(it);

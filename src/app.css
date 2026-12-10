@@ -115,6 +115,8 @@ a { color: var(--ink-soft); }
 .board.tool-space { cursor: all-scroll; }
 .board.tool-space.space-y { cursor: row-resize; }
 .board.tool-space.space-x { cursor: col-resize; }
+.board.tool-frame.over-selection { cursor: move; }
+.board.tool-frame.over-scale { cursor: nwse-resize; }
 .board.tool-pan, .board.panning { cursor: grab; }
 .board.grabbing { cursor: grabbing; }
 
@@ -420,6 +422,7 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
 @media (max-width: 1300px) {
   .toolbar { top: auto; bottom: 60px; }
   #boardName { width: 9em; }
+  .slidespanel { bottom: 110px; }
 }
 #ghFiles li { display: block; padding: 2px 8px; }
 /* the history of a linked board's file: when and who above, the message, two buttons */
@@ -436,3 +439,40 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
 .ghversions .vbtns { grid-column: 2; grid-row: 1 / 3; display: flex; gap: 4px; }
 .ghversions .vbtns button { min-height: 26px; height: 26px; padding: 0 8px; border-color: var(--rule-soft); font-size: 12px; }
 .ghpanel button.restore { color: var(--accent); }
+
+/* ---- frames and slides ------------------------------------------------------ */
+
+/* a frame's name being changed: just above the frame's corner, where its name is drawn */
+.framename {
+  position: fixed;
+  z-index: 2;
+  transform: translateY(-100%);
+  min-height: 24px;
+  width: 16em;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--plate);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.slidespanel { top: auto; bottom: 60px; left: auto; right: 12px; width: 300px; }
+.slidespanel button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
+.slidelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; counter-reset: slide; }
+.slidelist li { display: flex; align-items: center; gap: 2px; border-radius: 7px; counter-increment: slide; }
+.slidelist li:hover { background: var(--panel); }
+.slidelist li.current { background: var(--accent-soft); }
+.slidelist .go { flex: 1; min-width: 0; justify-content: flex-start; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.slidelist .go::before { content: counter(slide) ". "; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.slidelist .icon { background: none; width: 28px; padding: 0; justify-content: center; }
+
+/* presenting the slides: only the tools one writes and points with, and the slide bar */
+.slidebar { bottom: 12px; left: 50%; transform: translateX(-50%); gap: 4px; }
+.slidebar .icon { font-size: 20px; width: 36px; justify-content: center; }
+.slidecount { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
+body.slideshow .topleft, body.slideshow .topright, body.slideshow .zoombar, body.slideshow .panel,
+body.slideshow .followbar, body.slideshow #imageBtn, body.slideshow #redo,
+body.slideshow .toolbar [data-tool="lasso"], body.slideshow .toolbar [data-tool="text"],
+body.slideshow .toolbar [data-tool="space"], body.slideshow .toolbar [data-tool="frame"],
+body.slideshow .toolbar [data-tool="pan"] { display: none !important; }

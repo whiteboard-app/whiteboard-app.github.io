@@ -244,10 +244,15 @@ export function eraseStroke(item, x0, y0, x1, y1, r) {
   return pieces.filter((p) => p.length > 3);
 }
 
-/** Does the lasso take the item? A stroke by its points, text and images by their middle. */
+/**
+ * Does the lasso take the item? A stroke by its points, text and images by their middle, a
+ * frame only when it goes round all four corners (a lasso drawn inside a slide takes what is
+ * on it, not the slide).
+ */
 export function itemInLasso(item, poly) {
   if (item.kind === 'stroke' || !item.kind) return strokeInLasso(item, poly);
   const b = item.bbox;
+  if (item.kind === 'frame') return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].every(([x, y]) => pointInPolygon(x, y, poly));
   return pointInPolygon((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly);
 }
 

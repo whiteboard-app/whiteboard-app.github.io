@@ -10,10 +10,13 @@
 
 export const SURFACES = ['paper', 'blackboard'];
 
-/** The board's colour, its patterns' (dots, grid, lines), and how highlighter mixes in. */
+/**
+ * The board's colour, its patterns' (dots, grid, lines), how highlighter mixes in, and the
+ * quiet colours of frames (slides: their outline, and their name).
+ */
 export const LOOK = {
-  paper: { fill: '#fcfbf8', dots: '#c3c9d1', grid: '#dfe4ea', lines: '#cfdbe8', blend: 'multiply' },
-  blackboard: { fill: '#1e2b27', dots: '#45534f', grid: '#33423d', lines: '#3c4e57', blend: 'screen' },
+  paper: { fill: '#fcfbf8', dots: '#c3c9d1', grid: '#dfe4ea', lines: '#cfdbe8', blend: 'multiply', frame: '#9aa5b1', label: '#5f6b78' },
+  blackboard: { fill: '#1e2b27', dots: '#45534f', grid: '#33423d', lines: '#3c4e57', blend: 'screen', frame: '#6d807a', label: '#a9bab4' },
 };
 
 export const lookOf = (surface) => LOOK[surface] ?? LOOK.paper;

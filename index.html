@@ -65,6 +65,9 @@
     <button type="button" class="icon" data-tool="space" title="insert space: drag down or right from a line to push what is beyond it away, up or left to close the gap (I)" aria-label="insert or remove space">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17" stroke-dasharray="2.5 2.2"/><path d="M12 3v5.5M9.2 5.8L12 3l2.8 2.8"/><path d="M12 21v-5.5M9.2 18.2L12 21l2.8-2.8"/></svg>
     </button>
+    <button type="button" class="icon" data-tool="frame" title="frame: drag to make a slide; click its name to rename it, drag the name to move it with what is on it (F)" aria-label="frame">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8" width="17" height="12" rx="1.5"/><path d="M3.5 4.5h8"/></svg>
+    </button>
     <button type="button" class="icon" data-tool="laser" title="laser pointer: a trail that fades (K)" aria-label="laser pointer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l8.5-8.5"/><circle cx="15.5" cy="8.5" r="2.5" class="laserdot"/><path d="M15.5 2.5v1.5M21.5 8.5H20M19.7 4.3l-1 1M19.7 12.7l-1-1M11.3 4.3l1 1"/></svg>
     </button>
@@ -121,6 +124,20 @@
   <button id="zoomLabel" type="button" class="zoomlabel" title="back to 100 % (Ctrl+0)">100 %</button>
   <button id="zoomIn" type="button" class="icon" title="zoom in (Ctrl+=)" aria-label="zoom in">+</button>
   <button id="zoomFit" type="button" title="show the whole board, or the selection (Shift+1)">fit</button>
+  <button id="slidesBtn" type="button" title="the slides: the board's frames, in order; present them" aria-expanded="false" aria-controls="slidesPanel">slides</button>
+</div>
+
+<section id="slidesPanel" class="float panel slidespanel" hidden aria-label="slides">
+  <div class="row"><button id="slidesPresent" type="button" class="primary" title="show the slides one by one, full screen (→ next, ← back, Esc to end)">present</button></div>
+  <ol id="slideList" class="slidelist"></ol>
+  <p id="slidesNone" class="note">No slides yet: draw a frame with the frame tool (F). Each frame is a slide.</p>
+</section>
+
+<div id="slideBar" class="float slidebar" role="group" aria-label="slides" hidden>
+  <button id="slidePrev" type="button" class="icon" title="previous slide (←)" aria-label="previous slide">‹</button>
+  <span id="slideCount" class="slidecount" aria-live="polite"></span>
+  <button id="slideNext" type="button" class="icon" title="next slide (→ or Space)" aria-label="next slide">›</button>
+  <button id="slideEnd" type="button" title="stop presenting (Esc)">end</button>
 </div>
 
 <section id="exportPanel" class="float panel exportpanel" hidden aria-label="save the board as a file">
