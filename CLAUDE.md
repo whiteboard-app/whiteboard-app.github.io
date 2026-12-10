@@ -121,9 +121,20 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   when the panel opens; it is kept in IndexedDB's `thumbs` (with the text it is found by) and
   deleted with the board. Its text boxes come from `data:` URLs, not the tiles' `blob:` ones,
   so that the canvas can still be read (see below).
-- .png and .pdf are the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL:
-  from a `blob:` URL, Chrome leaves a canvas holding text boxes (<foreignObject>) unreadable.
-  `pdf.js` writes a one-page PDF of those pixels by hand (FlateDecode).
+- .png is the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL: from a
+  `blob:` URL, Chrome leaves a canvas holding text boxes (<foreignObject>) unreadable.
+- .pdf is vector, written by hand in `pdf.js` (`boardPDF`, pure): the .svg's look, item by
+  item. Strokes are the same `strokeRuns` paths (Q as C), round caps and joins, colours as
+  `inkOn` shows them; highlighter through an ExtGState (/CA 0.5, /BM Multiply on paper,
+  Screen on the blackboard); the surface's fill under each page, no paper pattern (the .svg
+  has none). Pictures are image XObjects, once each: a JPEG as it is (/DCTDecode, unless
+  `jpegInfo` finds it turned by Exif, CMYK or arithmetic-coded), else its pixels (decoded in
+  render.js's `picturePixels`, at most 4096 a side) as RGB with an /SMask. Text boxes (and
+  frames' names) are pictures too, drawn by the browser from `data:` URLs at 4 pixels a unit
+  (`textPixels`, `labelPixels`). With frames, `pdfPages` gives one page per slide in
+  `slides()` order, the frame's rectangle exactly (what is outside is cut off, frames not
+  drawn), and the slides' names as bookmarks; else one page of `boardBox`. A board unit is
+  0.75 pt (a CSS pixel), less on a page over 200 inches. A selection is always one page.
 
 ## Sharing
 
@@ -193,4 +204,4 @@ merge a pull request. Merging deploys the site.
    and a pen turns fingers into panning (palm rejection).
 6. **Insert space (done):** drag from a line to push what is beyond it away, or back to close
    the gap.
-Later: a vector PDF.
+7. **Vector PDF (done):** strokes as paths, pictures kept once, one page per slide.

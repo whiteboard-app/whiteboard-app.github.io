@@ -4,10 +4,10 @@
 import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
 import { collectMacros, sameMacros, macrosUsed } from './math.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
-import { Renderer, rasterize } from './render.js';
+import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
-import { imagePDF, rgbOf, pageSize } from './pdf.js';
+import { boardPDF, pdfPages, shownOn, pdfImage, jpegInfo } from './pdf.js';
 import { toScreen, toWorld, viewRect } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName, selectionName } from './nav.js';
 import { Replica, cmp, validVersion } from './sync.js';
@@ -22,7 +22,7 @@ import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint, restoreTo } from './merge.js';
-import { SURFACES, lookOf, inkOn } from './surface.js';
+import { SURFACES, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { findText, boardMatches } from './boardlist.js';
@@ -979,7 +979,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-const MAX_PIXELS = 4096 * 4096; // a .png or .pdf of a big board is drawn smaller: the most a canvas can hold on iOS
+const MAX_PIXELS = 4096 * 4096; // a .png of a big board is drawn smaller: the most a canvas can hold on iOS
 const MAX_CANVAS = 16384; // the widest canvas browsers take
 
 /** A canvas with a picture of `items` (their .svg, `svg`) at `scale` pixels a unit, or fewer. */
@@ -1005,6 +1005,34 @@ const pictureError = (err, what) => (err?.name === 'SecurityError'
   ? `This browser does not let the page make ${what} of text boxes. Save it as .svg and open that in another browser.`
   : `${what[0].toUpperCase()}${what.slice(1)} could not be made: ${err?.message ?? err}`);
 
+/**
+ * A .pdf of `items` (pdf.js): one page per slide with `bySlide` when there are frames, else
+ * one page of them all. Pictures go in once each, a JPEG as it is, others as their pixels;
+ * text boxes (and frames' names) as pictures the browser draws, as on the board.
+ */
+async function pdfOf(items, name, bySlide) {
+  const surface = surfaceOf();
+  const pages = pdfPages(items, { slides: bySlide });
+  const shown = shownOn(items, pages);
+  const images = new Map(), texts = new Map(), labels = new Map();
+  for (const id of new Set(shown.filter((it) => it.kind === 'image').map((it) => it.asset))) {
+    const blob = await store.getAsset(id);
+    if (!blob) continue;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const info = jpegInfo(bytes);
+    const jpeg = info && Math.max(info.width, info.height) <= MAX_SIDE ? await pdfImage({ jpeg: bytes }) : null;
+    images.set(id, jpeg ?? await pdfImage(await picturePixels(blob, MAX_SIDE)));
+  }
+  for (const it of shown) {
+    if (it.kind === 'text') texts.set(it.id, await pdfImage(await textPixels(it, surface, macros)));
+    else if (it.kind === 'frame' && it.name) {
+      const { w, h, ...px } = labelPixels(it.name, surface);
+      labels.set(it.id, { image: await pdfImage(px), w, h });
+    }
+  }
+  return boardPDF({ items, pages, surface, title: name, images, texts, labels });
+}
+
 /** Save the board as a file: 'svg', 'png' or 'pdf'; with `selection`, only what is selected. */
 async function exportAs(kind, selection = false) {
   if (!meta) return;
@@ -1014,18 +1042,14 @@ async function exportAs(kind, selection = false) {
   if (selection && !items.length) return;
   const name = selection ? selectionName(meta.name) : meta.name;
   await warnMissing(items, 'the file');
-  const svg = await boardSVG(items, { ...boardLook(), name });
-  if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(name)); return; }
   try {
-    const { canvas, w, h, W, H } = await pictureOf(items, svg, kind === 'pdf' ? 3 : 2);
-    if (kind === 'png') download(await pngOf(canvas), fileName(name, 'png'));
-    else {
-      const rgba = canvas.getContext('2d').getImageData(0, 0, W, H).data;
-      const fill = parseInt(lookOf(surfaceOf()).fill.slice(1), 16);
-      const rgb = rgbOf(rgba, [fill >> 16, (fill >> 8) & 255, fill & 255]);
-      const pdf = await imagePDF({ width: W, height: H, rgb, page: pageSize(w, h), title: name });
-      download(new Blob([pdf], { type: 'application/pdf' }), fileName(name, 'pdf'));
+    if (kind === 'pdf') {
+      download(new Blob([await pdfOf(items, name, !selection)], { type: 'application/pdf' }), fileName(name, 'pdf'));
+      return;
     }
+    const svg = await boardSVG(items, { ...boardLook(), name });
+    if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(name)); return; }
+    download(await pngOf((await pictureOf(items, svg, 2)).canvas), fileName(name, 'png'));
   } catch (err) {
     toast(pictureError(err, `a .${kind}`), 8000);
   }
