@@ -2,7 +2,7 @@
 // editor, the editor to the renderer, and boards to the browser's storage.
 
 import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
-import { collectMacros, sameMacros, macrosUsed } from './math.js';
+import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
 import { TextMeasure } from './textlayer.js';
@@ -28,7 +28,7 @@ import { Presenters, viewField } from './follow.js';
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
-import { slides, step, slideCamera, slideIn } from './frames.js';
+import { slides, step, slideCamera, slideIn, slideAfter } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -1047,8 +1047,14 @@ async function exportAs(kind, selection = false) {
       download(new Blob([await pdfOf(items, name, !selection)], { type: 'application/pdf' }), fileName(name, 'pdf'));
       return;
     }
+    if (kind === 'svg') {
+      // a selection's file carries the text boxes that define the macros its text uses
+      // (math.js's definingBoxes), so that it opens elsewhere looking the same
+      const all = selection ? [...definingBoxes(items, editor.board.items.values()), ...items].sort((a, b) => a.z - b.z) : items;
+      download(new Blob([await boardSVG(all, { ...boardLook(), name })], { type: 'image/svg+xml' }), fileName(name));
+      return;
+    }
     const svg = await boardSVG(items, { ...boardLook(), name });
-    if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(name)); return; }
     download(await pngOf((await pictureOf(items, svg, 2)).canvas), fileName(name, 'png'));
   } catch (err) {
     toast(pictureError(err, `a .${kind}`), 8000);
@@ -1092,7 +1098,8 @@ function updateExport() {
 
 // ---- slides (frames.js) ----------------------------------------------------------
 
-/** The slide show: the slide shown (its frame's id), whether it went full screen, and the tool before; null when not presenting. */
+/** The slide show: the slide shown (its frame's id) and where it was in the list, whether it
+ *  went full screen, and the tool before; null when not presenting. */
 let show = null;
 
 /** The board's slides, in order. */
@@ -1169,7 +1176,8 @@ function startShow(from = null) {
   toggleSlides(false);
   toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false);
   const tool = editor.tool;
-  show = { id: (from ?? list[0]).id, full: false, tool };
+  const first = from ?? list[0];
+  show = { id: first.id, at: Math.max(0, list.indexOf(first)), full: false, tool };
   // the tools left while presenting: pen, highlighter, eraser, laser
   if (!['pen', 'highlighter', 'eraser', 'laser'].includes(tool)) editor.setTool(readOnly() ? 'laser' : 'pen');
   document.body.classList.add('slideshow');
@@ -1182,23 +1190,33 @@ function startShow(from = null) {
   showSlide();
 }
 
-/** Show the slide the show is at (or, if it is gone, the first). */
+/** Show the slide the show is at (or, if it is gone, the one that took its place); with none left, stop. */
 function showSlide() {
   if (!show) return;
   const list = slideList();
-  const f = list.find((it) => it.id === show.id) ?? list[0];
-  if (!f) { stopShow(); return; }
-  show.id = f.id;
-  toSlide(f);
+  const k = slideAfter(list, show.id, show.at);
+  if (k < 0) { stopShow(); return; }
+  Object.assign(show, { id: list[k].id, at: k });
+  toSlide(list[k]);
+  updateSlideCount(list);
+}
+
+/** The board changed: the slide shown may have gone (undone, deleted, by a peer), or moved in the list. */
+function slidesChanged() {
+  if (!show) return;
+  const list = slideList();
+  const k = list.findIndex((it) => it.id === show.id);
+  if (k < 0) { showSlide(); return; }
+  show.at = k;
   updateSlideCount(list);
 }
 
 function updateSlideCount(list = slideList()) {
   if (!show) return;
   const k = list.findIndex((it) => it.id === show.id);
-  $('slideCount').textContent = k < 0 ? `– / ${list.length}` : `${k + 1} / ${list.length}`;
+  $('slideCount').textContent = `${k + 1} / ${list.length}`;
   $('slidePrev').disabled = k <= 0;
-  $('slideNext').disabled = k < 0 || k >= list.length - 1;
+  $('slideNext').disabled = k >= list.length - 1;
 }
 
 /** Go to the 'next', 'previous', 'first' or 'last' slide. */
@@ -1207,7 +1225,7 @@ function goSlide(how) {
   const list = slideList();
   const k = step(list.findIndex((it) => it.id === show.id), list.length, how);
   if (k < 0) { stopShow(); return; }
-  show.id = list[k].id;
+  Object.assign(show, { id: list[k].id, at: k });
   showSlide();
 }
 
@@ -2488,7 +2506,7 @@ export function start() {
     else if (kind === 'history') {
       updateHistory();
       if (!$('slidesPanel').hidden) fillSlides();
-      if (show) updateSlideCount();
+      slidesChanged();
     }
     else if (kind === 'edit') startEdit(data);
     else if (kind === 'rename') startRename(data.item);

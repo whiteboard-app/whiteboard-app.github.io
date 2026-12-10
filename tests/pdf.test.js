@@ -172,9 +172,12 @@ test('numbers: finite, short, never in exponent form', () => {
 });
 
 test('page scale: a CSS pixel is 0.75 pt, but no page over 200 inches nor under 3 pt', () => {
-  assert.equal(pageScale(800, 600), 0.75);
-  assert.equal(pageScale(40000, 10000) * 40000, 14400);
-  assert.equal(pageScale(1, 100), 3);
+  assert.deepEqual(pageScale(800, 600), [0.75, 0.75]);
+  assert.equal(pageScale(40000, 10000)[0] * 40000, 14400);
+  assert.deepEqual(pageScale(1, 100), [3, 3]);
+  // too long and thin for both: each side within the limits, stretched
+  const [fx, fy] = pageScale(200000, 0.5);
+  assert.ok(Math.abs(200000 * fx - 14400) < 1e-6 && Math.abs(0.5 * fy - 3) < 1e-9, `${200000 * fx} × ${0.5 * fy}`);
 });
 
 test('PDF strings: ASCII escaped, the rest as UTF-16', () => {
