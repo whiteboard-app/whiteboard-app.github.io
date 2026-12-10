@@ -485,3 +485,56 @@ test('a hello sent again and again (replayed) is answered once, then once more a
   assert.equal(states, 2);
   await b.close();
 });
+
+test('who may edit: a signed frame says so for good; an unsigned hello in their name cannot take it away', async () => {
+  const s = await newSecrets();
+  const net = relay();
+  const a = browser('a', net, await keysFor(s), [stroke(0)]);
+  await a.session.start();
+  const e = browser('e', net, await keysFor(s));
+  await e.session.start();
+  await settle();
+  assert.equal(a.session.peers.get('e').view, false);
+  // someone with the key but not the private part says hello as 'e', and answers as 'e'
+  const key = await linkKey(s.key);
+  const spoof = async (m) => a.session.o.transport.onmessage(new Uint8Array([0, ...(await encrypt(key, new TextEncoder().encode(JSON.stringify({ from: 'e', name: 'e', entries: [], ...m }))))]));
+  await spoof({ t: 'hello' });
+  await spoof({ t: 'state', to: 'a' });
+  await spoof({ t: 'bye' });
+  await spoof({ t: 'hello' });
+  await a.session.in; await settle();
+  assert.equal(a.session.peers.get('e').view, false, 'still an editor');
+  // and one who was taken for a viewer (an unsigned hello came first) is an editor once it signs
+  await spoof({ t: 'hello', from: 'f' });
+  await a.session.in;
+  assert.equal(a.session.peers.get('f').view, true);
+  const f = browser('f', net, await keysFor(s));
+  await f.session.start();
+  await settle();
+  assert.equal(a.session.peers.get('f').view, false);
+});
+
+test('a viewer gone quiet and heard of again is still a viewer; someone not known is not called one', async () => {
+  const s = await newSecrets();
+  const t = { send() {}, onmessage: null };
+  let now = 0;
+  const me = new Session({ peer: 'me', name: 'me', transport: t, ...(await keysFor(s)), snapshot: () => [], apply() {}, now: () => now });
+  const key = await linkKey(s.key);
+  const send = async (m) => { t.onmessage(new Uint8Array([0, ...(await encrypt(key, new TextEncoder().encode(JSON.stringify(m))))])); await me.in; };
+  await send({ t: 'hello', from: 'v', name: 'Vic', entries: [] });
+  assert.equal(me.peers.get('v').view, true);
+  now = 31000;
+  me.tick();
+  assert.equal(me.peers.has('v'), false, 'pruned');
+  await send({ t: 'aw', from: 'v', name: 'Vic', aw: { c: [1, 2] } });
+  assert.equal(me.peers.get('v').view, true, 'a viewer still');
+  await send({ t: 'aw', from: 'u', name: 'Una', aw: { c: [1, 2] } });
+  assert.equal(me.peers.get('u').view, false, 'not known: no label');
+  // a viewer's bye forgets it; what is remembered stays bounded
+  await send({ t: 'bye', from: 'v' });
+  assert.equal(me.known.has('v'), false);
+  me.known.set('ed', 'edit');
+  for (let i = 0; i < 1100; i++) await send({ t: 'hello', from: `x${i}`, name: 'x', entries: [] });
+  assert.ok(me.known.size <= 1000);
+  assert.equal(me.known.get('ed'), 'edit', 'viewers are forgotten first');
+});

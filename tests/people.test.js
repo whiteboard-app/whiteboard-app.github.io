@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PALETTE, readColor, colorName, defaultColor, ownColor, textOn, initials, readPresence, presenceFields, pickAvatars } from '../src/people.js';
+import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials, readPresence, presenceFields, pickAvatars } from '../src/people.js';
 import { contrast, LOOK } from '../src/surface.js';
 import { Session } from '../src/session.js';
 
@@ -41,12 +41,77 @@ test('default colours: from the peer id, passing over those taken; one\'s own se
   assert.equal(defaultColor('peer-x'), c, 'the same everywhere');
   assert.notEqual(defaultColor('peer-x', [c]), c);
   assert.equal(defaultColor('peer-x', PALETTE.map((p) => p.color)), c, 'all taken: its own anyway');
-  // chosen wins; else not the colour of someone with a smaller id; a greater one does not count
-  assert.equal(ownColor('m', 'pink', []), readColor('pink'));
-  assert.equal(ownColor('m', 'bogus;', []), defaultColor('m'));
+  // chosen wins; else a default, picked once
+  assert.equal(new OwnColor('m').get('pink', [], 0), readColor('pink'));
+  assert.equal(new OwnColor('m').get('bogus;', [], 0), defaultColor('m'));
+});
+
+test('one\'s own colour stays: only someone just come gives way, and only a few times', () => {
   const mine = defaultColor('m');
-  assert.notEqual(ownColor('m', null, [['a', { color: mine }]]), mine);
-  assert.equal(ownColor('m', null, [['z', { color: mine }]]), mine);
+  const other = PALETTE.find((p) => p.color !== mine).color;
+  // picked not to be anyone's here
+  assert.notEqual(new OwnColor('m').get(null, [['z', { color: mine, fresh: false }]], 0), mine);
+  // here first: someone who comes later with the same colour does not move it, whatever their id
+  const o = new OwnColor('m');
+  assert.equal(o.get(null, [], 0), mine);
+  o.hello(0);
+  assert.equal(o.get(null, [['a', { color: mine, fresh: true }]], 5000), mine, 'after a while');
+  const o2 = new OwnColor('m');
+  o2.get(null, [], 0); o2.hello(0);
+  assert.equal(o2.get(null, [['b', { color: other, fresh: true }]], 2500), mine);
+  assert.equal(o2.get(null, [['b', { color: other, fresh: true }], ['a', { color: mine, fresh: true }]], 2600), mine, 'came 2.6 s later: not at the same moment');
+  // just come: gives way to those here before (their state came), whatever their id
+  const n = new OwnColor('m');
+  n.get(null, [], 0); n.hello(0);
+  const got = n.get(null, [['z', { color: mine, fresh: false }]], 100);
+  assert.notEqual(got, mine);
+  assert.equal(n.get(null, [['z', { color: mine, fresh: false }]], 200), got, 'and stays');
+  assert.equal(n.get(null, [], 200), got, 'never moves back: the other went');
+  // came at the same moment: the greater id gives way, the smaller does not
+  const lo = new OwnColor('a'), hi = new OwnColor('m');
+  const c = defaultColor('m');
+  lo.color = c; hi.get(null, [], 0); lo.hello(0); hi.hello(0);
+  assert.equal(lo.get(null, [['m', { color: c, fresh: true }]], 50), c);
+  assert.notEqual(hi.get(null, [['a', { color: c, fresh: true }]], 50), c);
+  // a peer that keeps changing colour moves it a few times at most, and only just after coming
+  const v = new OwnColor('m');
+  v.get(null, [], 0); v.hello(0);
+  let moves = 0, last = v.color;
+  for (let i = 0; i < 50; i++) {
+    const now = v.get(null, [['z', { color: last, fresh: false }]], i * 10);
+    if (now !== last) moves++;
+    last = now;
+  }
+  assert.ok(moves <= 3, `${moves} moves`);
+  // "auto" again: a colour no one here has
+  v.reset();
+  assert.notEqual(v.get(null, [['z', { color: last, fresh: false }]], 9000), last);
+});
+
+test('settling colours: someone coming or going recolours no one already here', () => {
+  const rid = (i) => `p${(i * 7919 % 10007).toString(36)}${i}`;
+  let recoloured = 0;
+  for (let t = 0; t < 200; t++) {
+    const here = new Map(); // id -> {own, color, fresh}
+    let clock = t * 100000;
+    const join = (id) => {
+      const own = new OwnColor(id);
+      own.get(null, [], clock); own.hello(clock);
+      const view = () => [...here].map(([k, p]) => [k, { color: p.color, fresh: false }]);
+      here.set(id, { own, color: own.get(null, view(), clock + 10) });
+    };
+    for (let i = 0; i < 6; i++) { join(rid(t * 10 + i)); clock += 5000; }
+    const before = new Map([...here].map(([k, p]) => [k, p.color]));
+    // everyone hears the newcomer, as fresh, and some time later one leaves
+    join(rid(t * 10 + 9));
+    const last = [...here.keys()].at(-1);
+    here.delete([...here.keys()][0]);
+    for (const [id, p] of here) {
+      const others = [...here].filter(([k]) => k !== id).map(([k, q]) => [k, { color: q.color, fresh: k === last }]);
+      if (id !== last && p.own.get(null, others, clock + 100) !== before.get(id)) recoloured++;
+    }
+  }
+  assert.equal(recoloured, 0);
 });
 
 test('initials: one or two letters; "?" for a guest or a name without letters', () => {

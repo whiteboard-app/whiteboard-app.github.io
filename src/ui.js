@@ -26,7 +26,7 @@ import { merge3, fingerprint, restoreTo } from './merge.js';
 import { SURFACES, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
-import { PALETTE, readColor, colorName, defaultColor, ownColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
+import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
@@ -509,8 +509,10 @@ function rename() {
 const myName = () => localStorage.getItem(NAME) || 'Guest';
 /** The colour chosen here (checked), or null. */
 const chosenColor = () => readColor(localStorage.getItem(COLOR));
-/** This browser's colour as the others see it: the one chosen, or one not taken before. */
-const myColor = () => ownColor(PEER, chosenColor(), session?.peers ?? []);
+/** This browser's colour when none is chosen: picked when it connects, then kept (people.js). */
+let own = new OwnColor(PEER);
+/** This browser's colour as the others see it: the one chosen, or its own default. */
+const myColor = () => own.get(chosenColor(), session?.peers ?? [], performance.now());
 
 /** A peer's colour: the one they sent (checked in session.js), or one from their id. */
 function colorFor(peer) {
@@ -569,6 +571,7 @@ async function connect() {
   transport = both(tab, relay);
   // what a session gets after it was closed (another board opened) is not this board's
   const current = () => session === s;
+  own = new OwnColor(PEER);
   const s = new Session({
     peer: PEER, name: myName(), color: myColor(), transport, ...keys,
     snapshot: () => replica.snapshot(editor.board.all()),
@@ -589,7 +592,7 @@ async function connect() {
     },
     onPeers: () => {
       if (!current()) return;
-      // without a colour chosen: another one, if someone who came first has this one
+      // without a colour chosen, just come: another one, if someone here before has this one
       const mine = myColor();
       if (mine !== s.color) s.setName(myName(), mine);
       prunePeers();
@@ -611,11 +614,12 @@ async function connect() {
     },
   });
   session = s;
+  const hello = () => { own.hello(performance.now()); return s.start(); };
   if (relay) {
-    relay.onopen = () => s.start();
+    relay.onopen = hello;
     relay.onstatus = updateShare;
   }
-  s.start();
+  hello();
   fetchMissing(editor.board.all()); // pictures that did not come before
   updateShare();
 }
@@ -874,7 +878,8 @@ function followButton() {
   else followPresenter();
 }
 
-let lastAware = 0, awareTimer = 0, myTrail = null;
+const WHERE_MS = 500; // the view is sent this long after it stops moving
+let lastAware = 0, awareTimer = 0, whereTimer = 0, myTrail = null;
 const trailIds = new WeakMap();
 /** Tell the others where this pointer is (at most 20 times a second), and the laser. */
 function sendAwareness(force = false) {
@@ -883,6 +888,7 @@ function sendAwareness(force = false) {
   clearTimeout(awareTimer);
   if (!force && now - lastAware < 50) { awareTimer = setTimeout(() => sendAwareness(true), 50); return; }
   lastAware = now;
+  clearTimeout(whereTimer); // this one says where this window looks
   const aw = { c: editor.pointer ? editor.pointer.map(r2) : null };
   const g = editor.gesture;
   if (g?.kind === 'laser') {
@@ -1051,7 +1057,7 @@ function updateColors() {
 
 function chooseColor(id) {
   const c = readColor(id);
-  if (c) localStorage.setItem(COLOR, id); else localStorage.removeItem(COLOR);
+  if (c) localStorage.setItem(COLOR, id); else { localStorage.removeItem(COLOR); own.reset(); }
   session?.setName(myName(), myColor());
   updateColors();
   updateShare();
@@ -2630,7 +2636,10 @@ export function start() {
       renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); if (renaming) placeRename();
       // looking around while following: no longer following
       if (following && editor.camera !== followCam) stopFollowing();
-      sendAwareness(); // where this window looks: the others can go there
+      // a presenter's view at once (the others follow it); anyone else's, for a click on
+      // their avatar, once it stops moving; a follower's not at all (it is the presenter's)
+      if (presenting !== null) sendAwareness();
+      else if (!following) { clearTimeout(whereTimer); whereTimer = setTimeout(() => sendAwareness(true), WHERE_MS); }
     }
     else if (kind === 'live' || kind === 'selection') {
       renderer.request();
