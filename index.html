@@ -103,6 +103,7 @@
 </section>
 
 <div class="float topright">
+  <div id="people" class="people" role="group" aria-label="who is here: click to go where they are" hidden></div>
   <button id="shareBtn" type="button" class="sharebtn" data-status="off" title="share this board" aria-expanded="false" aria-controls="sharePanel"><span class="sharedot" aria-hidden="true"></span><span id="shareLabel">share</span></button>
   <button id="ghBtn" type="button" class="sharebtn" data-status="off" title="save this board to a GitHub repository" aria-expanded="false" aria-controls="ghPanel"><span class="sharedot" aria-hidden="true"></span><span>GitHub</span></button>
   <button id="exportBtn" type="button" title="save the board as a file" aria-expanded="false" aria-controls="exportPanel">save</button>
@@ -173,6 +174,7 @@
     <p id="sharePwNote" class="note" hidden>The links do not carry the password: tell it to them another way.</p>
   </div>
   <label class="field">your name <input id="myName" type="text" maxlength="60" autocomplete="nickname"></label>
+  <div class="field">your colour, for the others <div id="myColors" class="mycolors" role="group" aria-label="your colour"></div></div>
   <div class="row" id="shareStopRow"><button id="shareStop" type="button" class="danger">stop sharing here</button></div>
 </section>
 

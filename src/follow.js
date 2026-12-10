@@ -26,15 +26,27 @@ const ID = /^[A-Za-z0-9_-]{1,24}$/;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
 /**
+ * A world rectangle a window shows, [x0, y0, x1, y1], from awareness (the presenter's, or
+ * anyone's: people.js), or null when it is not one.
+ * @returns {[number, number, number, number] | null}
+ */
+export function readRect(r) {
+  if (!Array.isArray(r) || r.length !== 4 || !r.every(num)) return null;
+  const [x0, y0, x1, y1] = r;
+  if (r.some((c) => Math.abs(c) > MAX_COORD)) return null;
+  const w = x1 - x0, h = y1 - y0;
+  if (!(w >= MIN_SIZE && h >= MIN_SIZE && w <= MAX_SIZE && h <= MAX_SIZE)) return null;
+  return [x0, y0, x1, y1];
+}
+
+/**
  * A presenter's view from awareness, or null when it is not one.
  * @returns {{rect: [number, number, number, number], age: number, id: string | null} | null}
  */
 export function readView(v) {
-  if (!v || typeof v !== 'object' || !Array.isArray(v.r) || v.r.length !== 4 || !v.r.every(num)) return null;
-  const [x0, y0, x1, y1] = v.r;
-  if (v.r.some((c) => Math.abs(c) > MAX_COORD)) return null;
-  const w = x1 - x0, h = y1 - y0;
-  if (!(w >= MIN_SIZE && h >= MIN_SIZE && w <= MAX_SIZE && h <= MAX_SIZE)) return null;
+  const rect = v && typeof v === 'object' ? readRect(v.r) : null;
+  if (!rect) return null;
+  const [x0, y0, x1, y1] = rect;
   const age = num(v.age) ? Math.min(MAX_AGE, Math.max(0, v.age)) : 0;
   const id = typeof v.id === 'string' && ID.test(v.id) ? v.id : null;
   return { rect: [x0, y0, x1, y1], age, id };

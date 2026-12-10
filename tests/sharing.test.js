@@ -207,6 +207,9 @@ test('a view link sees everything and changes nothing; awareness still goes both
   await v.session.aware({ cursor: [1, 2] });
   await settle();
   assert.deepEqual(a.seen.at(-1), ['v', { cursor: [1, 2] }]);
+  // who may only look is known by their unsigned hello (people.js shows it)
+  assert.equal(a.session.peers.get('v').view, true);
+  assert.equal(v.session.peers.get('a').view, false);
 });
 
 test('a wrong key reads nothing and says so; a forged signature is ignored', async () => {

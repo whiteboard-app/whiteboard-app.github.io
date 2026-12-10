@@ -93,6 +93,10 @@ no installation, no account; your boards stay in your browser.
   the same board with you, live, and sees where your pointer and your laser are. *Copy
   view-only link* gives one that can only look (and point with the laser). With *also ask for
   a password*, the links do not carry the key: they need the password, told another way.
+  While others are there, their round initials show by the *share* button, in their colours
+  (with a ring while they draw): click one to go where they are and see what they see (or to
+  follow them, while they present). Choose your name and your colour in the share panel;
+  without a colour chosen you get one no one there has yet.
   Each browser keeps its own copy, so a board can be drawn on offline and catches up when
   it is back. What passes between you is end-to-end encrypted: the relay that passes it on
   ([`worker/relay.js`](worker/relay.js), a Cloudflare Worker) cannot read it and keeps

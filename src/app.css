@@ -386,6 +386,32 @@ button.linkish { display: inline; min-height: 0; height: auto; padding: 0; borde
 .peers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .peers li { display: flex; align-items: center; gap: 6px; }
 .peerdot { width: 10px; height: 10px; border-radius: 50%; }
+/* who is here (shared and connected): a round avatar each, in their colour, by the share button */
+.people { display: flex; align-items: center; padding-left: 6px; margin-right: 2px; }
+.people .avatar {
+  width: 28px; height: 28px; min-height: 0; padding: 0; margin-left: -5px;
+  border-radius: 50%; border: 2px solid var(--plate);
+  background: var(--c); color: #fff;
+  font-size: 11px; font-weight: 700; letter-spacing: -0.02em; line-height: 1;
+  -webkit-touch-callout: none; user-select: none;
+}
+.people .avatar:first-child { margin-left: 0; }
+.people .avatar:hover:not(:disabled) { background: var(--c); position: relative; z-index: 1; transform: translateY(-1px); }
+.people .avatar.more { --c: var(--panel); color: var(--ink-soft); border-color: var(--plate); font-weight: 600; }
+.people .avatar.me { margin-left: 3px; }
+/* drawing: a ring in their colour, beating slowly */
+.people .avatar.busy { box-shadow: 0 0 0 2px var(--c); animation: busy 1.2s ease-in-out infinite; position: relative; z-index: 1; }
+@keyframes busy { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .people .avatar.busy { animation: none; } }
+/* presenting: an accent ring */
+.people .avatar.presenting { box-shadow: 0 0 0 2px var(--accent); }
+/* the colours to choose from, in the share panel */
+.mycolors { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.mycolors .colorchoice { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid var(--plate); }
+.mycolors .colorchoice:hover:not(:disabled) { background: var(--c); }
+.mycolors .colorchoice[aria-pressed="true"] { background: var(--c); box-shadow: 0 0 0 2px var(--accent); }
+.mycolors .colorchoice.auto { --c: var(--panel); width: auto; border-radius: 12px; padding: 0 8px; background: var(--panel); color: var(--ink-soft); font-size: 12px; }
+.mycolors .colorchoice.auto[aria-pressed="true"] { color: var(--accent); }
 /* following the presenter: who it is, and a button to stop (or follow again) */
 .followbar { top: 64px; left: 50%; transform: translateX(-50%); gap: 8px; padding: 4px 4px 4px 12px; white-space: nowrap; }
 .followbar.following { border-color: var(--accent); }
@@ -419,6 +445,11 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
 }
 
 /* narrow windows: the toolbar goes to the bottom, the rest stays out of its way */
+/* a narrow window: the avatars stand for the share button's label (ui.js shows two at most) */
+@media (max-width: 640px) {
+  .topright:has(.people:not([hidden])) #shareLabel { display: none; }
+  .people { padding-left: 2px; }
+}
 @media (max-width: 1300px) {
   .toolbar { top: auto; bottom: 60px; }
   #boardName { width: 9em; }

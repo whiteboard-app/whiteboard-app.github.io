@@ -161,6 +161,12 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   come in through `Board.applyRemote`, outside the undo history.
 - Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not.
 - Pictures are asked for by hash (`need` / `asset`) and checked against it.
+- Who is here (`people.js`): a name and a colour go with hello, state and aw messages
+  (`color`: `#rrggbb` or a palette id, taken only through `readColor`; a peer whose hello
+  was not signed is marked view only). The colour is the one chosen (`whiteboard:color`)
+  or `ownColor`'s default, one not taken by a peer with a smaller id. Every awareness also
+  carries the world rect the window shows (`w`, checked by `readRect` in follow.js) and
+  `b: 1` while drawing; clicking someone's avatar fits that rect once (it is not following).
 - Pointers, laser trails and a presenter's view are "awareness": sent, never kept. A
   presenter sends the world rect their window shows and how long ago they started
   (`follow.js`: checked like any awareness; the last to start is followed); a follower fits
