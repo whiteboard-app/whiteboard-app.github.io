@@ -83,7 +83,9 @@ test('pictures seen from afar are decoded small, and those decoded are kept with
   }
   const r = renderer(items, { x: -100, y: -100, zoom: 0.005 });
   r.loadAsset = async (id) => blobs.get(id);
-  for (let n = 0; n < 6; n++) { r.draw(); await settle(); }
+  // tiles are drawn within a time budget per frame: draw until all are (fewer frames when the machine is busy)
+  const drawUntil = async (done) => { for (let n = 0; n < 500 && !done(); n++) { r.draw(); await settle(); } };
+  await drawUntil(() => decoded.length >= 40);
   assert.equal(decoded.length, 40);
   // drawn 20 pixels wide (in tiles of at most twice that): halved 7 times, 32 × 24
   assert.ok(decoded.every((b) => b.width === 32 && b.height === 24), JSON.stringify(decoded[0]));
@@ -95,7 +97,7 @@ test('pictures seen from afar are decoded small, and those decoded are kept with
   decoded.length = 0;
   for (let k = 0; k < 40; k++) {
     r.editor.camera = { x: k * 5000, y: 0, zoom: 1 };
-    for (let n = 0; n < 4; n++) { r.draw(); await settle(); }
+    await drawUntil(() => decoded.filter((b) => b.width === 4096).length > k);
   }
   assert.ok(decoded.filter((b) => b.width === 4096).length >= 40);
   assert.ok(r.bitmapBytes <= 256 * 2 ** 20 + 2 * 4096 * 3072 * 4, `${r.bitmapBytes / 2 ** 20} MiB kept`);
