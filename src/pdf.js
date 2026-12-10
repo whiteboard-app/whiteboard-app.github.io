@@ -230,7 +230,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
   const objects = [];
   const alloc = () => objects.push(null);
   const catalog = alloc(), pagesRef = alloc(), info = alloc(), gs = alloc();
-  objects[info - 1] = `<< /Title ${pdfString(title)} /Producer (whiteboard) >>`;
+  objects[info - 1] = `<< /Title ${pdfString(title)} /Producer (Whiteboard) >>`;
   objects[gs - 1] = `<< /Type /ExtGState /CA ${HIGHLIGHT_OPACITY} /BM /${look.blend === 'screen' ? 'Screen' : 'Multiply'} >>`;
 
   // each picture once, under its name in the pages' resources

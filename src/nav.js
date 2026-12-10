@@ -61,7 +61,7 @@ export function shareHash(id, share, edit) {
 export function selectionName(name) {
   // short enough that fileName does not cut the mark off
   const base = String(name).trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, '').trim();
-  return `${base || 'whiteboard'} (selection)`;
+  return `${base || 'Whiteboard'} (selection)`;
 }
 
 /** A file name for a board: its name, without what file systems refuse, and .svg (or `ext`). */
@@ -75,5 +75,5 @@ export function fileName(name, ext = 'svg') {
     .slice(0, 120)
     .replace(/[\uD800-\uDBFF]$/, '') // not half an emoji
     .trim();
-  return `${base || 'whiteboard'}.${ext}`;
+  return `${base || 'Whiteboard'}.${ext}`;
 }

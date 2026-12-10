@@ -66,7 +66,7 @@ export function boardBox(items) {
  * @param {Map<string, object>} macros  the board's LaTeX macros (those of `items` by default:
  *   a part of a board is given the whole board's)
  */
-export function toSVG(items, { name = 'whiteboard', background = 'none', surface = 'paper' } = {}, assets = new Map(), macros = collectMacros(items)) {
+export function toSVG(items, { name = 'Whiteboard', background = 'none', surface = 'paper' } = {}, assets = new Map(), macros = collectMacros(items)) {
   const look = lookOf(surface);
   const [x, y, w, h] = boardBox(items);
   const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, ...(surface !== 'paper' && { surface }), items: items.map(plain) })
