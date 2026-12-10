@@ -1,12 +1,12 @@
 /* whiteboard — the board fills the window; the controls float over it.
  *
  * Palette after meditor (and quedit): ink on paper, greys for depth, one accent for what is
- * being acted on. The board itself is always paper-white (ink colours are chosen for it);
- * the theme changes the controls only.
+ * being acted on. The controls follow the board: light on paper, dark on the blackboard
+ * (ui.js sets data-theme from the board's surface).
  */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --plate: #ffffff;
   --panel: #f4f6f8;
   --ink: #0b1620;
@@ -19,22 +19,6 @@
   --bad: #b53328;
   --shadow: 0 1px 2px rgba(11, 22, 32, 0.08), 0 4px 16px rgba(11, 22, 32, 0.1);
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --plate: #2b3a44;
-    --panel: #26333d;
-    --ink: #f2f8fb;
-    --ink-soft: #adbfca;
-    --ink-faint: #9cadb7;
-    --rule: #557084;
-    --rule-soft: #3d5361;
-    --accent: #ffa6ce;
-    --accent-soft: #5c2b3f;
-    --bad: #ff8a7a;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
-  }
 }
 
 :root[data-theme="dark"] {
@@ -51,7 +35,6 @@
   --bad: #ff8a7a;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
 }
-:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

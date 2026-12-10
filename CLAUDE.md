@@ -121,8 +121,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   the show goes to the one in its place (`slideAfter`), or ends when there are none.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
-- A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
-  changes only the controls. Items keep the colours they were drawn in: `inkOn` shows a
+- A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the controls
+  follow it (light on paper, dark on the blackboard: `applyTheme` in ui.js). Items keep the colours they were drawn in: `inkOn` shows a
   colour that would not read on the surface with its lightness turned over (black ink as
   white chalk, and back), on the board, in the toolbar's swatches and in files alike.
 - The boards panel shows a picture of each board (`Renderer.thumbnail`, fitted by
