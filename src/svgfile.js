@@ -57,6 +57,37 @@ export function boardBox(items) {
   return [b[0], b[1], b[2] - b[0], b[3] - b[1]];
 }
 
+/** A picture, kept once in <defs> and drawn by <use href="#asset-…">: a unit square, scaled. */
+export const assetSVG = (id, url) => `<image id="asset-${xml(id)}" width="1" height="1" preserveAspectRatio="none" href="${xml(url)}"/>`;
+
+/**
+ * An item as SVG elements, as the board draws it on `surface`: its pictures (`assets`:
+ * which are in <defs>) by reference, its text with the board's `macros`. Everything from
+ * the item is escaped. @returns {string[]}
+ */
+export function itemSVG(it, surface, assets, macros) {
+  const look = lookOf(surface);
+  if (it.kind === 'frame') {
+    // a slide: a thin outline, its name above it
+    const out = [`<rect x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w)}" height="${num(it.h)}" rx="${num(Math.min(8, it.w / 4, it.h / 4))}" fill="none" stroke="${look.frame}" stroke-width="1.5"/>`];
+    if (it.name) out.push(`<text x="${num(it.x)}" y="${num(it.y - FRAME_LABEL_GAP)}" font-family="${xml(TEXT_FONT)}" font-size="${FRAME_LABEL}" fill="${look.label}">${xml(it.name)}</text>`);
+    return out;
+  }
+  if (it.kind === 'image') {
+    return assets.has(it.asset) ? [`<use href="#asset-${xml(it.asset)}" transform="translate(${num(it.x)} ${num(it.y)})${it.rot ? ` rotate(${num(it.rot)})` : ''} scale(${num(it.w)} ${num(it.h)})"/>`] : [];
+  }
+  if (it.kind === 'text') {
+    const turn = it.rot ? ` transform="rotate(${num(it.rot)} ${num(it.x)} ${num(it.y)})"` : '';
+    return [`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface), macros)}</foreignObject>`];
+  }
+  const hl = it.tool === 'highlighter';
+  const attrs = `fill="none" stroke="${xml(hl ? it.color : inkOn(it.color, surface))}" stroke-linecap="round" stroke-linejoin="round"` +
+    (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:${look.blend}"` : '');
+  const runs = strokeRuns(it.tool, it.size, it.pts);
+  if (runs.length === 1) return [`<path ${attrs} stroke-width="${runs[0].w}" d="${runs[0].d}"/>`];
+  return [`<g ${attrs}>${runs.map((r) => `<path stroke-width="${r.w}" d="${r.d}"/>`).join('')}</g>`];
+}
+
 /**
  * The board as an SVG document.
  * @param {import('./board.js').Item[]} items  bottom to top
@@ -84,33 +115,11 @@ export function toSVG(items, { name = 'Whiteboard', background = 'none', surface
   if (used.length || items.some((it) => it.kind === 'text')) {
     out.push('<defs>');
     out.push(`<style>${xml(TEXT_CSS)}</style>`);
-    for (const a of used) out.push(`<image id="asset-${a}" width="1" height="1" preserveAspectRatio="none" href="${xml(assets.get(a))}"/>`);
+    for (const a of used) out.push(assetSVG(a, assets.get(a)));
     out.push('</defs>');
   }
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
-  for (const it of drawOrder(items)) {
-    if (it.kind === 'frame') {
-      // a slide: a thin outline, its name above it
-      out.push(`<rect x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w)}" height="${num(it.h)}" rx="${num(Math.min(8, it.w / 4, it.h / 4))}" fill="none" stroke="${look.frame}" stroke-width="1.5"/>`);
-      if (it.name) out.push(`<text x="${num(it.x)}" y="${num(it.y - FRAME_LABEL_GAP)}" font-family="${xml(TEXT_FONT)}" font-size="${FRAME_LABEL}" fill="${look.label}">${xml(it.name)}</text>`);
-      continue;
-    }
-    if (it.kind === 'image') {
-      if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)})${it.rot ? ` rotate(${num(it.rot)})` : ''} scale(${num(it.w)} ${num(it.h)})"/>`);
-      continue;
-    }
-    if (it.kind === 'text') {
-      const turn = it.rot ? ` transform="rotate(${num(it.rot)} ${num(it.x)} ${num(it.y)})"` : '';
-      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface), macros)}</foreignObject>`);
-      continue;
-    }
-    const hl = it.tool === 'highlighter';
-    const attrs = `fill="none" stroke="${xml(hl ? it.color : inkOn(it.color, surface))}" stroke-linecap="round" stroke-linejoin="round"` +
-      (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:${look.blend}"` : '');
-    const runs = strokeRuns(it.tool, it.size, it.pts);
-    if (runs.length === 1) out.push(`<path ${attrs} stroke-width="${runs[0].w}" d="${runs[0].d}"/>`);
-    else out.push(`<g ${attrs}>${runs.map((r) => `<path stroke-width="${r.w}" d="${r.d}"/>`).join('')}</g>`);
-  }
+  for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros));
   out.push('</svg>', '');
   return out.join('\n');
 }

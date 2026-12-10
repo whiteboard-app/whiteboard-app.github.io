@@ -25,7 +25,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - **Text is never parsed as HTML.** `math.js` turns LaTeX into a tree of only the MathML
   tags and attributes it writes itself, with text as text; `textlayer.js` builds it with
   `createElementNS` / `createTextNode`, `toXML` escapes it for files and for the SVG images
-  `render.js` draws text boxes from. Keep it so: no
+  `render.js` draws text boxes from, and for the .html of the slides. Keep it so: no
   `innerHTML`, and nothing from a board's text as a tag or attribute name.
 - **Board files are untrusted.** `svgfile.js`'s `fromSVG` reads only the JSON in
   `<metadata id="whiteboard">` and rebuilds every item through `readItem`, which checks every
@@ -146,6 +146,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   drawn), and the slides' names as bookmarks; else one page of `boardBox`. A board unit is
   0.75 pt (a CSS pixel), less on a page over 200 inches, more on one under 3 pt (a page too
   long and thin for both is stretched). A selection is always one page.
+- *slides as .html* is `slideshow.js` (`slideshowHTML`, pure): one HTML5 file, each slide
+  (`pdfPages`, `drawnOn`: the same choices as the .pdf) an inline <svg> of its frame's
+  rectangle, clipped to it, made of `itemSVG` (svgfile.js), the very elements `toSVG` writes,
+  escaped the same way: an HTML parser reads them as the XML would be read (foreignObject's
+  XHTML and MathML included; `toXML` writes no tag HTML would break out on). Pictures once,
+  in a hidden <svg>'s <defs>, `<use>`d by every slide. The file runs only its own script,
+  `PLAYER` (fixed text, nothing of the board in it), allowed by its SHA-256 in the file's
+  CSP `<meta>` (`default-src 'none'`, `img-src data:`): it loads nothing. No board data in
+  it. `PLAYER` is a string here, so the DOM test skips it.
 
 ## Sharing
 

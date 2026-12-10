@@ -8,6 +8,7 @@ import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './r
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { boardPDF, pdfPages, shownOn, pdfImage, jpegInfo } from './pdf.js';
+import { slideshowHTML } from './slideshow.js';
 import { toScreen, toWorld, viewRect } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName, selectionName } from './nav.js';
 import { Replica, cmp, validVersion } from './sync.js';
@@ -1069,14 +1070,19 @@ const dataURL = (blob) => new Promise((resolve, reject) => {
 /** The board's name, background and surface, as a file keeps them. */
 const boardLook = () => ({ name: meta.name, background: renderer.background, surface: surfaceOf() });
 
-/** The board as an .svg document, its pictures inside; `look`: as it was when `items` were taken. */
-async function boardSVG(items, look = boardLook()) {
+/** The pictures among `items` that are here, as data: URLs: asset id → URL. */
+async function assetURLs(items) {
   const assets = new Map();
   for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) {
     const blob = await store.getAsset(id);
     if (blob) assets.set(id, await dataURL(blob));
   }
-  return toSVG(items, look, assets, macros);
+  return assets;
+}
+
+/** The board as an .svg document, its pictures inside; `look`: as it was when `items` were taken. */
+async function boardSVG(items, look = boardLook()) {
+  return toSVG(items, look, await assetURLs(items), macros);
 }
 
 /** The pictures among `items` whose bytes this browser does not have (yet). */
@@ -1151,7 +1157,7 @@ async function pdfOf(items, name, bySlide) {
   return boardPDF({ items, pages, surface, title: name, images, texts, labels });
 }
 
-/** Save the board as a file: 'svg', 'png' or 'pdf'; with `selection`, only what is selected. */
+/** Save the board as a file: 'svg', 'png', 'pdf' or 'html' (the slides); with `selection`, only what is selected. */
 async function exportAs(kind, selection = false) {
   if (!meta) return;
   finishEdit();
@@ -1163,6 +1169,12 @@ async function exportAs(kind, selection = false) {
   try {
     if (kind === 'pdf') {
       download(new Blob([await pdfOf(items, name, !selection)], { type: 'application/pdf' }), fileName(name, 'pdf'));
+      return;
+    }
+    if (kind === 'html') {
+      if (selection || !slides(items).length) return;
+      const html = await slideshowHTML(items, { name, surface: surfaceOf() }, await assetURLs(items), macros);
+      download(new Blob([html], { type: 'text/html' }), fileName(name, 'html'));
       return;
     }
     if (kind === 'svg') {
@@ -1209,9 +1221,12 @@ function toggleExport(show = $('exportPanel').hidden) {
   if (show) updateExport();
 }
 
-/** The export panel offers the selection only while there is one. */
+/** The export panel offers the selection only while there is one, and the slides when there are some. */
 function updateExport() {
   $('exportSelection').hidden = !editor.selection.size;
+  const none = !slideList().length;
+  $('saveHTML').disabled = none;
+  $('saveHTMLNote').textContent = none ? 'no slides yet: draw a frame with the frame tool (F)' : 'a presentation in one file, to open in any browser';
 }
 
 // ---- slides (frames.js) ----------------------------------------------------------
@@ -2666,6 +2681,7 @@ export function start() {
   $('saveSVG').addEventListener('click', () => exportAs('svg'));
   $('savePNG').addEventListener('click', () => exportAs('png'));
   $('savePDF').addEventListener('click', () => exportAs('pdf'));
+  $('saveHTML').addEventListener('click', () => exportAs('html'));
   $('copyPicture').addEventListener('click', copyPicture);
   $('saveSelSVG').addEventListener('click', () => exportAs('svg', true));
   $('saveSelPNG').addEventListener('click', () => exportAs('png', true));

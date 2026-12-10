@@ -120,7 +120,14 @@ no installation, no account; your boards stay in your browser.
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size.
   *.pdf* draws it in vectors, so that lines stay sharp at any zoom (text boxes go in as fine
   pictures): one page the size of the board, or, on a board with slides, one page per slide,
-  in their order, each just what the frame holds. With something selected, the same menu also saves
+  in their order, each just what the frame holds. *slides as .html* (on a board with slides)
+  is a presentation in one file, to open in any browser, from disk too, with nothing else
+  needed: each slide as big as the window allows, drawn as in the .svg (maths included).
+  `→`, `Space`, `Enter` or `PageDown` for the next, `←`, `PageUp` or `Backspace` back,
+  `Home` and `End`, a click on the right or left half, a swipe, or the ‹ › buttons (they
+  fade while the mouse is still); `F` for full screen. The address ends in the slide's
+  number (`#3`), so a link or a reload keeps it, and printing gives a page per slide. The
+  file loads nothing from anywhere and holds no board to open again. With something selected, the same menu also saves
   only the selection, or copies it as a picture (`Ctrl+Shift+C`, or the picture button next
   to the stacking arrows) to paste into another program. Below the list it says how much the
   site keeps in this browser.
