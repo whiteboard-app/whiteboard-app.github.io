@@ -13,7 +13,7 @@
 import { strokeRuns, intersects } from './geometry.js';
 import { drawOrder, textRoom } from './board.js';
 import { boardBox, HIGHLIGHT_OPACITY, FRAME_LABEL, FRAME_LABEL_GAP } from './svgfile.js';
-import { lookOf, inkOn } from './surface.js';
+import { lookOf, inkOn, highlightSplit } from './surface.js';
 import { slides } from './frames.js';
 
 const te = new TextEncoder();
@@ -232,6 +232,8 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
   const catalog = alloc(), pagesRef = alloc(), info = alloc(), gs = alloc();
   objects[info - 1] = `<< /Title ${pdfString(title)} /Producer (Whiteboard) >>`;
   objects[gs - 1] = `<< /Type /ExtGState /CA ${HIGHLIGHT_OPACITY} /BM /${look.blend === 'screen' ? 'Screen' : 'Multiply'} >>`;
+  // on the blackboard, a highlighter over a picture is multiplied, as on paper (highlightSplit)
+  let gsMultiply = 0;
 
   // each picture once, under its name in the pages' resources
   const xobjects = new Map(); // PdfImage → {name, ref}
@@ -257,7 +259,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
     const [fx, fy] = pageScale(page.w, page.h);
     const pw = num(page.w * fx), ph = num(page.h * fy);
     const used = new Set();
-    let highlight = false;
+    let highlight = false, multiplied = false;
     const draw = (img, x, y, w, h, rot) => {
       const o = xobject(img);
       used.add(o);
@@ -281,9 +283,25 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
       } else {
         const hl = it.tool === 'highlighter';
         if (hl) highlight = true;
+        const lines = strokeRuns(it.tool, it.size, it.pts).map((r) => `${num(r.w, 3)} w ${pathOps(r.d)} S`);
+        const split = hl ? highlightSplit(it, items, surface) : null;
+        if (split) {
+          // as in the .svg: multiplied over the pictures under it, and elsewhere as the surface has
+          // it, cut out of each picture in turn (each clip is intersected with the one before)
+          multiplied = true;
+          if (!gsMultiply) {
+            gsMultiply = alloc();
+            objects[gsMultiply - 1] = `<< /Type /ExtGState /CA ${HIGHLIGHT_OPACITY} /BM /Multiply >>`;
+          }
+          const quad = (q) => `${num(q[0])} ${num(q[1])} m ${num(q[2])} ${num(q[3])} l ${num(q[4])} ${num(q[5])} l ${num(q[6])} ${num(q[7])} l h`;
+          const [x0, y0, x1, y1] = split.box;
+          const box = `${num(x0)} ${num(y0)} ${num(x1 - x0)} ${num(y1 - y0)} re`;
+          ops.push(`q ${split.quads.map(quad).join(' ')} W n /HlM gs ${rgb(it.color)} RG`, ...lines, 'Q');
+          ops.push(`q ${split.quads.map((q) => `${box} ${quad(q)} W* n`).join(' ')} /Hl gs ${rgb(it.color)} RG`, ...lines, 'Q');
+          continue;
+        }
         // as in the .svg: a highlighter in its own colour, half seen through, blended in
-        ops.push(`${hl ? 'q /Hl gs ' : ''}${rgb(hl ? it.color : inkOn(it.color, surface))} RG`);
-        for (const r of strokeRuns(it.tool, it.size, it.pts)) ops.push(`${num(r.w, 3)} w ${pathOps(r.d)} S`);
+        ops.push(`${hl ? 'q /Hl gs ' : ''}${rgb(hl ? it.color : inkOn(it.color, surface))} RG`, ...lines);
         if (hl) ops.push('Q');
       }
     }
@@ -293,7 +311,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
     objects[c - 1] = [`<< /Filter /FlateDecode /Length ${content.length} >>`, content];
     const res = [];
     if (used.size) res.push(`/XObject << ${[...used].map((o) => `/${o.name} ${o.ref} 0 R`).join(' ')} >>`);
-    if (highlight) res.push(`/ExtGState << /Hl ${gs} 0 R >>`);
+    if (highlight) res.push(`/ExtGState << /Hl ${gs} 0 R${multiplied ? ` /HlM ${gsMultiply} 0 R` : ''} >>`);
     const p = alloc();
     objects[p - 1] = `<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << ${res.join(' ')} >> /Contents ${c} 0 R >>`;
     kids.push({ ref: p, name: page.name });

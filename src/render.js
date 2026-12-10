@@ -21,10 +21,10 @@
 // Browser only (canvas); the geometry it draws is tested in geometry.test.js, what it keeps
 // in render.test.js (with the browser stood in for).
 
-import { strokeRuns, simplePath, intersects } from './geometry.js';
+import { strokeRuns, simplePath, intersects, pointsBBox } from './geometry.js';
 import { viewRect } from './camera.js';
 import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT, FRAME_LABEL } from './svgfile.js';
-import { lookOf, inkOn, highlightOn } from './surface.js';
+import { lookOf, inkOn, highlightOn, highlightSplit } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
 import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
@@ -160,15 +160,44 @@ export function pictureHalvings(w, h, it, scale) {
  * is drawn yet, so a highlighter's colour comes already mixed with the surface. `minWidth`:
  * no line is thinner (in world units), for small pictures of the board.
  */
-export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper', clear = false, minWidth = 0) {
+export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper', clear = false, minWidth = 0, split = null) {
   const hl = s.tool === 'highlighter';
-  ctx.globalCompositeOperation = hl ? lookOf(surface).blend : 'source-over';
-  ctx.strokeStyle = hl ? hexAlpha(clear ? highlightOn(s.color, surface) : s.color, HIGHLIGHT_OPACITY) : inkOn(s.color, surface);
-  for (const { w, p } of runs) {
-    ctx.lineWidth = Math.max(w, minWidth);
-    ctx.stroke(p);
+  const paint = (op, color) => {
+    ctx.globalCompositeOperation = op;
+    ctx.strokeStyle = color;
+    for (const { w, p } of runs) {
+      ctx.lineWidth = Math.max(w, minWidth);
+      ctx.stroke(p);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  };
+  if (!hl) { paint('source-over', inkOn(s.color, surface)); return; }
+  const color = hexAlpha(clear ? highlightOn(s.color, surface) : s.color, HIGHLIGHT_OPACITY);
+  if (!split) { paint(lookOf(surface).blend, color); return; }
+  // over pictures, multiplied as on paper (they are drawn beneath, even on a tile)…
+  ctx.save();
+  ctx.beginPath();
+  for (const q of split.quads) quadPath(ctx, q);
+  ctx.clip();
+  paint('multiply', hexAlpha(s.color, HIGHLIGHT_OPACITY));
+  ctx.restore();
+  // …and elsewhere as the surface has it: cut out of each picture in turn
+  ctx.save();
+  const [x0, y0, x1, y1] = split.box;
+  for (const q of split.quads) {
+    ctx.beginPath();
+    ctx.rect(x0, y0, x1 - x0, y1 - y0);
+    quadPath(ctx, q);
+    ctx.clip('evenodd');
   }
-  ctx.globalCompositeOperation = 'source-over';
+  paint(lookOf(surface).blend, color);
+  ctx.restore();
+}
+
+function quadPath(ctx, q) {
+  ctx.moveTo(q[0], q[1]);
+  for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]);
+  ctx.closePath();
 }
 
 function prepare(ctx) {
@@ -537,7 +566,7 @@ export class Renderer {
     for (const it of board.drawQuery(box)) {
       if (it.kind === 'frame') { this.drawFrame(ctx, it, s, false); continue; }
       // strokes at least a device pixel wide, or a board seen from afar is hardly there
-      if (it.kind === 'stroke') { drawStroke(ctx, it, level >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, level), this.surface, false, 1.2 / s); continue; }
+      if (it.kind === 'stroke') { drawStroke(ctx, it, level >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, level), this.surface, false, 1.2 / s, this.splitOf(it)); continue; }
       if (it.kind === 'image') {
         // a picture no bigger than the thumbnail needs
         ctx.save();
@@ -590,10 +619,24 @@ export class Renderer {
     }
   }
 
-  /** Draw an item of the board at `scale` device pixels per world unit; `clear`: on a tile (drawStroke). */
-  drawItem(ctx, it, scale, clear = false) {
+  /**
+   * How highlighter `it` is blended over the pictures under it (highlightSplit): those on the
+   * board, or among `items` (a selection being moved, whose pictures move with it).
+   */
+  splitOf(it, items = null) {
+    if (it.tool !== 'highlighter' || lookOf(this.surface).blend !== 'screen') return null;
+    const b = it.bbox ?? pointsBBox(it.pts ?? [], 3); // the stroke being drawn has no box yet
+    if (!b) return null;
+    return highlightSplit(it, items ?? this.editor.board.query(b), this.surface);
+  }
+
+  /**
+   * Draw an item of the board at `scale` device pixels per world unit; `clear`: on a tile
+   * (drawStroke); `among`: the items it is drawn with, if not the board's.
+   */
+  drawItem(ctx, it, scale, clear = false, among = null) {
     if (it.kind === 'frame') { this.drawFrame(ctx, it, scale / this.dpr); return; }
-    if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface, clear); return; }
+    if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface, clear, 0, this.splitOf(it, among)); return; }
     // text and pictures: drawn from their corner, turned about it
     ctx.save();
     ctx.translate(it.x, it.y);
@@ -781,12 +824,12 @@ export class Renderer {
       const { f, tx, ty, rot = 0 } = live.moving;
       const r = (rot * Math.PI) / 180;
       ctx.transform(f * Math.cos(r), f * Math.sin(r), -f * Math.sin(r), f * Math.cos(r), tx, ty);
-      for (const it of drawOrder(live.moving.items)) this.drawItem(ctx, it, this.editor.camera.zoom * this.dpr * f);
+      for (const it of drawOrder(live.moving.items)) this.drawItem(ctx, it, this.editor.camera.zoom * this.dpr * f, false, live.moving.items);
       ctx.restore();
     }
     if (live.stroke) {
       const runs = strokeRuns(live.stroke.tool, live.stroke.size, live.stroke.pts).map(({ w, d }) => ({ w, p: new Path2D(d) }));
-      drawStroke(ctx, live.stroke, runs, this.surface);
+      drawStroke(ctx, live.stroke, runs, this.surface, false, 0, this.splitOf(live.stroke));
     }
     ctx.lineWidth = 1.25 / zoom;
     if (live.frame) {

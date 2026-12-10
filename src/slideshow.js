@@ -13,7 +13,7 @@
 import { drawOrder } from './board.js';
 import { itemSVG, assetSVG, TEXT_CSS } from './svgfile.js';
 import { esc as xml, collectMacros } from './math.js';
-import { lookOf } from './surface.js';
+import { lookOf, highlightSplit } from './surface.js';
 import { pdfPages, drawnOn } from './pdf.js';
 
 const num = (v) => String(Math.round(v * 100) / 100);
@@ -186,7 +186,7 @@ export async function slideshowHTML(items, { name = 'Whiteboard', surface = 'pap
       `<g clip-path="url(#clip-${k + 1})">`,
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`,
     );
-    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros));
+    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, shown[k], surface)));
     out.push('</g>', '</svg>', '</section>');
   });
   out.push(

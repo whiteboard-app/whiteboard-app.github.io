@@ -121,6 +121,8 @@ no installation, no account; your boards stay in your browser.
 - **White or black**: start a *whiteboard* or a *blackboard* (☰), or switch a board with
   *white / black* at the bottom. What is drawn shows on either: on the blackboard black ink
   is white chalk and dark colours are shown lighter, and back on white they are as drawn.
+  Highlighter lightens the blackboard, but over a picture (a PDF's page) it marks as on
+  paper, keeping the text under it dark.
   The toolbar and panels follow: light on a whiteboard, dark on a blackboard.
 - **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
   clicking its name. The list shows a small picture of each board (made a few seconds after
