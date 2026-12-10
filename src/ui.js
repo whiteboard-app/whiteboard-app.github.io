@@ -1231,6 +1231,44 @@ async function exportAs(kind, selection = false) {
   }
 }
 
+/**
+ * Open the slides' .html in a new tab (slides.html, src/slidesview.js). The tab is opened
+ * now, while the click lets it be, and given the .html once it is made and the tab is ready.
+ */
+function presentInTab() {
+  if (!meta) return;
+  const items = editor.board.all();
+  if (!slides(items).length) return;
+  finishEdit();
+  toggleExport(false);
+  const tab = window.open(new URL('slides.html', location.href).href, '_blank');
+  if (!tab) { toast('The browser did not let a new tab open: allow pop-ups for this site, or save the slides as .html.', 8000); return; }
+  let ready = false, html = null, failed = null;
+  const send = () => {
+    if (!ready || (html === null && failed === null)) return;
+    removeEventListener('message', onMessage);
+    tab.postMessage(html !== null ? { slides: html } : { failed }, location.origin);
+  };
+  const onMessage = (e) => {
+    if (e.source !== tab || e.origin !== location.origin || e.data !== 'whiteboard:slides-ready') return;
+    ready = true;
+    send();
+  };
+  addEventListener('message', onMessage);
+  // a tab closed (or never ready) does not keep the listener, nor the .html, for long
+  setTimeout(() => removeEventListener('message', onMessage), 120000);
+  (async () => {
+    try {
+      await warnMissing(items, 'the slides');
+      html = await slideshowHTML(items, { name: meta.name, surface: surfaceOf() }, await assetURLs(items), macros);
+    } catch (err) {
+      failed = pictureError(err, 'the slides');
+      toast(failed, 8000);
+    }
+    send();
+  })();
+}
+
 /** Put a .png of the selection on the clipboard, to paste into another program. */
 function copyPicture() {
   if (!meta || !editor.selection.size) return;
@@ -1265,8 +1303,9 @@ function toggleExport(show = $('exportPanel').hidden) {
 function updateExport() {
   $('exportSelection').hidden = !editor.selection.size;
   const none = !slideList().length;
-  $('saveHTML').disabled = none;
+  $('saveHTML').disabled = $('presentTab').disabled = none;
   $('saveHTMLNote').textContent = none ? 'no slides yet: draw a frame with the frame tool (F)' : 'a presentation in one file, to open in any browser';
+  $('presentTabNote').textContent = none ? 'no slides yet' : 'the slides as the .html shows them, opened at once';
 }
 
 // ---- slides (frames.js) ----------------------------------------------------------
@@ -2905,6 +2944,7 @@ export function start() {
   $('savePNG').addEventListener('click', () => exportAs('png'));
   $('savePDF').addEventListener('click', () => exportAs('pdf'));
   $('saveHTML').addEventListener('click', () => exportAs('html'));
+  $('presentTab').addEventListener('click', presentInTab);
   $('copyPicture').addEventListener('click', copyPicture);
   $('saveSelSVG').addEventListener('click', () => exportAs('svg', true));
   $('saveSelPNG').addEventListener('click', () => exportAs('png', true));
