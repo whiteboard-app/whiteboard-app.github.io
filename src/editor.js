@@ -13,6 +13,7 @@ import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contain
 import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 import { collectMacros, definingBoxes, sameLook } from './math.js';
+import { pageLayout, besideBox } from './pdfin.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -827,6 +828,23 @@ export class Editor {
       x += p.w + gap;
       return it;
     });
+    this.board.commit([], items);
+    this.setTool('lasso');
+    this.setSelection(items.map((it) => it.id));
+    return items;
+  }
+
+  /**
+   * Put a PDF's pages on the board as pictures `{asset, w, h}` (units: their own size, not
+   * fitted to the view), one under another, the first one's middle at `at`, or else right of
+   * all that is on the board (`besideBox`): a PDF is big, and covers nothing there. One step;
+   * they are selected.
+   */
+  insertPages(pages, at = null) {
+    if (!pages.length || this.board.readOnly) return [];
+    const view = cam.viewRect(this.camera, this.width, this.height);
+    const spots = pageLayout(pages, at ?? besideBox(this.board.bounds(), pages[0], view));
+    const items = pages.map((p, k) => makeImage({ asset: p.asset, w: p.w, h: p.h, ...spots[k], z: this.board.nextZ() }));
     this.board.commit([], items);
     this.setTool('lasso');
     this.setSelection(items.map((it) => it.id));

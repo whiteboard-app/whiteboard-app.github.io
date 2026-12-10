@@ -7,7 +7,12 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 ## Hard constraints
 
 - **No runtime dependencies. No CDN. No build step.** `index.html` loads native ES modules
-  from `src/`; Pages serves exactly those files.
+  from `src/`; Pages serves exactly those files. The one exception is pdf.js, for importing
+  PDFs (a browser gives a script no way to draw a PDF's pages): `vendor/pdfjs/`, copied
+  unchanged from the npm package (`SHA256SUMS`, checked by a test; its README says how to
+  update it), served from the site, loaded by `ui.js` alone with a dynamic `import()` when
+  a PDF comes in, and not in `SHELL` (the service worker keeps it once used). It runs with
+  `useWasm: false` (its JavaScript image decoders), so the CSP needs nothing more.
 - **No server.** Boards are kept in the browser (IndexedDB, `src/store.js`). Saving to GitHub
   (milestone 2) must keep it so. Live sharing goes through `worker/relay.js` (a Cloudflare
   Worker, a Durable Object per board) that only passes encrypted frames on: it must stay
@@ -55,6 +60,13 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   Text and pictures may be turned (`rot`, degrees about their top-left corner, kept only when
   not 0); a turned stroke is just its points turned. Every change, moves, resizes and turns
   included, is `transformItem` (p ↦ f·R·p + t) or a replacement.
+- A PDF is imported as pictures (`importPDF` in ui.js, `pdfin.js` pure): pdf.js draws each
+  page on a canvas at `pageRaster` (2 pixels a unit, at most 4096 a side and 8 MP), kept as
+  WebP (JPEG where the browser cannot write WebP) like any picture; `Editor.insertPages`
+  puts them at their own size (a PDF point is 4/3 of a unit), one under another
+  (`pageLayout`), where dropped or else right of the board's content (`besideBox`), as one
+  step. Opening another board stops an import. PDFs are untrusted: pdf.js parses them in
+  its worker, and only pixels come out.
 - Pictures no board uses are removed by mark and sweep (`assets.js`, `store.sweepAssets`),
   about once a day (a few seconds after the page starts, idle) and soon after a board is
   deleted. In one transaction over `items` and `assets`: a picture no item refers to

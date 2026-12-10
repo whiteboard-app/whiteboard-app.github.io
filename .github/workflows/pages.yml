@@ -42,7 +42,7 @@ jobs:
           ref: master
       - name: Collect the site
         run: |
-          mkdir _site && cp -r index.html manifest.webmanifest sw.js icons src _site/
+          mkdir _site && cp -r index.html manifest.webmanifest sw.js icons src vendor _site/
           # which commit this is, for the label in the boards panel (src/version.js)
           build="{ commit: '$(git rev-parse HEAD)', date: '$(git log -1 --format=%cs)' }"
           sed -i "s|^export const BUILD = null;|export const BUILD = ${build};|" _site/src/version.js

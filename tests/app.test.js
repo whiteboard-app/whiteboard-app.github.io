@@ -17,6 +17,24 @@ test('every module imported exists', () => {
   }
 });
 
+test('vendored pdf.js is as downloaded (vendor/pdfjs/SHA256SUMS), and only ui.js loads it', async () => {
+  const { createHash } = await import('node:crypto');
+  const dir = new URL('vendor/pdfjs/', root);
+  const sums = read('vendor/pdfjs/SHA256SUMS').trim().split('\n').map((l) => l.split(/\s+\*?/));
+  const listed = new Set(sums.map(([, f]) => f.replace(/^\.\//, '')));
+  for (const [sum, f] of sums) assert.equal(createHash('sha256').update(readFileSync(new URL(f, dir))).digest('hex'), sum, f);
+  const all = (d, pre = '') => readdirSync(new URL(pre, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(d, `${pre}${e.name}/`) : [pre + e.name]));
+  for (const f of all(dir)) if (!['SHA256SUMS', 'README.md'].includes(f)) assert.ok(listed.has(f), `vendor/pdfjs/${f} is not in SHA256SUMS`);
+  const { PDFJS_VERSION } = await import('../src/pdfin.js');
+  assert.match(read('vendor/pdfjs/pdf.min.mjs'), new RegExp(`pdfjsVersion = ${PDFJS_VERSION.replaceAll('.', '\\.')}`));
+  assert.ok(read('vendor/pdfjs/README.md').includes(`pdfjs-dist ${PDFJS_VERSION}`));
+  for (const f of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
+    const code = read(`src/${f}`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    if (f !== 'ui.js') assert.doesNotMatch(code, /['"`][^'"`]*vendor\//, `${f} loads from vendor/`);
+  }
+  assert.match(read('src/ui.js'), /await import\('\.\.\/vendor\/pdfjs\/pdf\.min\.mjs'\)/, 'loaded only when needed');
+});
+
 test('the manifest is valid and its icons exist', () => {
   const m = JSON.parse(read('manifest.webmanifest'));
   assert.equal(m.display, 'standalone');
@@ -26,7 +44,7 @@ test('the manifest is valid and its icons exist', () => {
 
 test('Pages publishes everything the page refers to', () => {
   const wf = read('.github/workflows/pages.yml');
-  for (const f of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
+  for (const f of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src', 'vendor']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
 });
 
 test('the Content Security Policy allows nothing inline and no other site than the relays and GitHub\'s API', async () => {
