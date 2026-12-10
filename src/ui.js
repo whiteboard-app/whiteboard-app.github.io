@@ -3,7 +3,7 @@
 
 import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
-import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
+import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
@@ -30,7 +30,7 @@ import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
-import { slides, step, slideCamera, slideIn, slideAfter } from './frames.js';
+import { slides, step, slideCamera, slideIn, slideAfter, slideMoved } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -56,6 +56,7 @@ const NAME = 'whiteboard:name';
 const COLOR = 'whiteboard:color'; // the colour chosen to be known by (people.js)
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
 const LINKED = 'whiteboard:linked'; // [board id, when]: its link to GitHub changed in another tab
+const DELETED = 'whiteboard:deleted'; // [board id, when]: another tab deleted it
 const SWEPT = 'whiteboard:swept'; // when the pictures no board uses were last swept (assets.js)
 /** @type {Replica} */ let replica = new Replica(PEER);
 /** @type {Session | null} */ let session = null;
@@ -193,7 +194,7 @@ function newMeta(id, name = UNTITLED, surface = 'paper') {
 /** Start an empty board, white (paper) or black (blackboard). */
 async function newBoard(surface) {
   const id = newId();
-  await store.putBoard(newMeta(id, UNTITLED, surface));
+  await store.putBoard(newMeta(id, UNTITLED, surface), { create: true });
   location.hash = hashFor(id);
   toggleBoards(false);
 }
@@ -233,7 +234,7 @@ async function openBoard(id) {
   await flush();
   await makeThumb(); // the board left
   let m = await store.getBoard(id);
-  if (!m) { m = newMeta(id); await store.putBoard(m); }
+  if (!m) { m = newMeta(id); await store.putBoard(m, { create: true }); }
   const items = [];
   const versions = new Map(), tombs = new Map();
   for (const r of await store.loadItems(id)) {
@@ -428,20 +429,41 @@ function openFirstFound(e) {
 async function removeBoard(b) {
   if (!confirm(`Delete the board “${b.name}”? This cannot be undone.`)) return;
   const open = b.id === meta?.id;
-  if (open) {
-    dirty.clear(); clearTimeout(saveTimer); clearTimeout(viewTimer); clearTimeout(thumbTimer); thumbStale = false;
-    // from now on nothing saves it again (a change from another tab, the camera's timer)
-    meta = null;
-  }
+  if (open) forget();
   await store.deleteBoard(b.id);
+  // the other tabs that have it open leave it (the store would not save it again anyway)
+  try { localStorage.setItem(DELETED, JSON.stringify([b.id, Date.now()])); } catch { /* they keep showing it */ }
   scheduleSweep(5000); // its pictures, if no other board uses them
-  if (open) {
-    if (localStorage.getItem(LAST) === b.id) localStorage.removeItem(LAST);
-    history.replaceState(null, '', location.pathname + location.search);
-    navigate();
-    await opening;
-  }
+  if (open) await leaveDeleted(b.id);
   await fillBoardList();
+}
+
+/** Stop saving the open board: it is being deleted. */
+function forget() {
+  dirty.clear(); clearTimeout(saveTimer); clearTimeout(viewTimer); clearTimeout(thumbTimer); thumbStale = false;
+  // from now on nothing saves it again (a change from another tab, the camera's timer)
+  meta = null;
+}
+
+/** Open another board in place of the deleted board `id`. */
+async function leaveDeleted(id) {
+  if (localStorage.getItem(LAST) === id) localStorage.removeItem(LAST);
+  history.replaceState(null, '', location.pathname + location.search);
+  navigate();
+  await opening;
+}
+
+/** Another tab deleted a board: leave it if it is open here. */
+async function boardDeleted(e) {
+  if (e.key !== DELETED) return;
+  let id;
+  try { [id] = JSON.parse(e.newValue); } catch { return; }
+  if (meta?.id === id) {
+    forget();
+    toast('This board was deleted in another tab.');
+    await leaveDeleted(id);
+  }
+  if (!$('boardsPanel').hidden) await fillBoardList();
 }
 
 function toggleBoards(show = $('boardsPanel').hidden) {
@@ -525,10 +547,11 @@ const readOnly = () => !!(meta?.share && !meta.share.d);
 /**
  * Save a board's record with its share (or without one): any other save keeps the share the
  * store has, so that a tab that has not seen the board shared cannot unshare it. The other
- * tabs are told, and take the new keys.
+ * tabs are told, and take the new keys. `create`: put it even if it is not stored (a link to a
+ * board new here); otherwise a board deleted meanwhile stays deleted.
  */
-async function saveShare(m) {
-  await store.putBoard({ ...m }, { share: true });
+async function saveShare(m, create = false) {
+  await store.putBoard({ ...m }, { share: true, create });
   try { localStorage.setItem(SHARED, JSON.stringify([m.id, Date.now()])); } catch { /* no storage: the other tabs learn on reload */ }
 }
 
@@ -653,7 +676,7 @@ async function joinFromLink(id, share) {
     ...(share.edit ? { d: share.edit } : same && m.share.d ? { d: m.share.d } : {}),
     ...(same && m.share.pwKey ? { pwKey: m.share.pwKey } : {}),
   };
-  await saveShare(m);
+  await saveShare(m, true); // (a board new here is made)
   history.replaceState(null, '', hashFor(id));
   if (meta?.id === id) { meta.share = m.share; await connect(); return; }
   await openBoard(id);
@@ -1311,6 +1334,7 @@ function slideRoom() {
 /** Show slide `f`, as big as it fits between the controls. */
 function toSlide(f) {
   editor.setCamera(slideCamera(f, editor.width, editor.height, slideRoom()));
+  if (show?.id === f.id) show.shown = [f.x, f.y, f.w, f.h]; // where it was, for slidesChanged
   if (!$('slidesPanel').hidden) fillSlides();
 }
 
@@ -1348,13 +1372,15 @@ function showSlide() {
   updateSlideCount(list);
 }
 
-/** The board changed: the slide shown may have gone (undone, deleted, by a peer), or moved in the list. */
+/** The board changed: the slide shown may have gone (undone, deleted, by a peer), moved on the board, or moved in the list. */
 function slidesChanged() {
   if (!show) return;
   const list = slideList();
   const k = list.findIndex((it) => it.id === show.id);
   if (k < 0) { showSlide(); return; }
   show.at = k;
+  // moved or resized (an undo, a peer, the space tool): the camera follows it
+  if (slideMoved(show.shown, list[k])) toSlide(list[k]);
   updateSlideCount(list);
 }
 
@@ -1461,7 +1487,7 @@ async function addBoard(data, extra = {}) {
   m.surface = data.surface;
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
   if (b) m.camera = fit(b, innerWidth, innerHeight);
-  await store.saveChange(m, [], data.items.map(plain), { github: true });
+  await store.saveChange(m, [], data.items.map(plain), { github: true, create: true });
   if (data.skipped) toast(`${data.skipped} item(s) in the file could not be read and were left out.`);
   location.hash = hashFor(m.id);
   toggleBoards(false);
@@ -2328,7 +2354,7 @@ function startEdit({ item = null, x, y }) {
 
 function finishEdit() {
   if (!editing) return;
-  const e = editing;
+  const e = editing.item ? followEdit(editing, editor.board.get(editing.item.id)) : editing;
   editing = null;
   e.el.remove();
   editor.setEditing(null);
@@ -2385,6 +2411,8 @@ async function sha256(bytes) {
 
 /** Put picture files on the board, around world point `at` (or the middle of the view). */
 async function addImageFiles(files, at = null) {
+  // a view-only board takes none (nor keeps their bytes), nor does a slide show (it has no lasso)
+  if (readOnly() || show) return;
   const pictures = [];
   for (const f of files) {
     if (!IMAGE_TYPES.includes(f.type)) { toast(`${f.name || 'This file'} is not a PNG, JPEG, GIF or WebP picture.`); continue; }
@@ -2427,6 +2455,8 @@ function onCopy(e, cut = false) {
 
 function onPaste(e) {
   if (typing(document.activeElement)) return;
+  // a view-only board takes nothing; a slide show has only the writing tools (no lasso)
+  if (readOnly() || show) return;
   const data = e.clipboardData;
   if (!data) return;
   e.preventDefault();
@@ -2603,10 +2633,10 @@ function onKeyDown(e) {
   if (mod) {
     if (k === 'z') act(() => (e.shiftKey ? editor.redo() : editor.undo()));
     else if (k === 'y') act(() => editor.redo());
-    else if (k === 'a') act(() => editor.selectAll());
+    else if (k === 'a') act(() => { if (!show) editor.selectAll(); });
     else if (k === 'c' && e.shiftKey) act(copyPicture);
     // Ctrl+C, X, V: the copy, cut and paste events (they see the system clipboard)
-    else if (k === 'd') act(() => editor.duplicate());
+    else if (k === 'd') act(() => { if (!show) editor.duplicate(); });
     else if (e.code === 'BracketRight') act(() => editor.restack(e.shiftKey ? 'front' : 'forward'));
     else if (e.code === 'BracketLeft') act(() => editor.restack(e.shiftKey ? 'back' : 'backward'));
     else if (k === 's') act(() => exportAs('svg'));
@@ -2685,6 +2715,11 @@ export function start() {
     else if (kind === 'hidden') renderer.invalidate(data);
     else if (kind === 'history') {
       updateHistory();
+      // the box being written was moved, scaled or turned (a peer, a merge): the editor follows it
+      if (editing?.item) {
+        const e = followEdit(editing, editor.board.get(editing.item.id));
+        if (e !== editing) { Object.assign(editing, e); placeEditor(); }
+      }
       if (!$('slidesPanel').hidden) fillSlides();
       slidesChanged();
     }
@@ -2770,6 +2805,7 @@ export function start() {
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   addEventListener('storage', shareChanged);
   addEventListener('storage', linkChanged);
+  addEventListener('storage', boardDeleted);
   $('shareStart').addEventListener('click', startSharing);
   $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });
   $('copyEdit').addEventListener('click', () => copyLink(true));

@@ -178,7 +178,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   deletions are kept as tombstones (`{id, v, del: true}` rows in `items`), also once sharing
   has stopped (`meta.shared`), so that joining again does not bring them back. Remote changes
   come in through `Board.applyRemote`, outside the undo history.
-- Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not.
+- Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not. Only a
+  save that makes a board (`create`, store.js) writes its record when none is stored, so a
+  board deleted in one tab stays deleted; the others are told (local storage) and leave it.
+- A z is at most `MAX_Z` (board.js) either way: peers and files are checked against it, and
+  `nextZ` and `restack` keep within it, so that what is made here is always taken.
 - Pictures are asked for by hash (`need` / `asset`) and checked against it.
 - Who is here (`people.js`): a name and a colour go with hello, state and aw messages
   (`color`: `#rrggbb` or a palette id, taken only through `readColor`). A peer whose hello

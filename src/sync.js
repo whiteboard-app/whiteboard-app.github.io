@@ -7,7 +7,7 @@
 //
 // Pure, tested headless.
 
-import { plain, makeItem } from './board.js';
+import { plain, makeItem, MAX_Z } from './board.js';
 import { readItem } from './svgfile.js';
 
 /** @typedef {[number, string]} Version */
@@ -27,7 +27,7 @@ export const validVersion = (v) => Array.isArray(v) && v.length === 2 && Number.
 
 /** An item from another browser, checked like one from a file, keeping its id and place. */
 export function checkItem(raw, id) {
-  if (!raw || typeof raw !== 'object' || !Number.isFinite(raw.z) || Math.abs(raw.z) > 1e12) return null;
+  if (!raw || typeof raw !== 'object' || !Number.isFinite(raw.z) || Math.abs(raw.z) > MAX_Z) return null;
   const it = readItem(raw, raw.z);
   return it && makeItem({ ...plain(it), id });
 }

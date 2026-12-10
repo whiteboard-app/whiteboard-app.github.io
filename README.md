@@ -74,9 +74,10 @@ no installation, no account; your boards stay in your browser.
   them one by one, full screen, each as big as it fits: `→`, `Space` or `PageDown` for the
   next, `←` or `PageUp` back, `Home` and `End`, or the ‹ › buttons; `Esc` or *end* stops.
   The pen, highlighter, eraser and laser still work while presenting, so you can write on
-  the slides. On a shared board, *present: others follow my view* first, and the others
-  follow you from slide to slide. If the slide shown goes (undone, deleted, or by someone
-  else), the show goes to the one that took its place, and ends when none are left.
+  the slides (pasting and dropping pictures wait until the show ends). On a shared board,
+  *present: others follow my view* first, and the others follow you from slide to slide. If
+  the slide shown goes (undone, deleted, or by someone else), the show goes to the one that
+  took its place, and ends when none are left; if it is moved or resized, the show follows it.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.
   `Ctrl+=` / `Ctrl+−` zoom, `Ctrl+0` is 100 %, `Shift+1` (*fit*) shows the whole board, or
@@ -118,7 +119,7 @@ no installation, no account; your boards stay in your browser.
   clicking its name. The list shows a small picture of each board (made a few seconds after
   you stop drawing, and when you leave it), and *find a board…* narrows it down to the boards
   whose name, or whose text boxes, have every word you type in them (`Enter` opens the
-  first). *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
+  first). A board deleted there is left by the other tabs that have it open. *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
   shows in any browser and on GitHub — with the board itself (pictures included) kept inside
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size.
   *.pdf* draws it in vectors, so that lines stay sharp at any zoom (text boxes go in as fine

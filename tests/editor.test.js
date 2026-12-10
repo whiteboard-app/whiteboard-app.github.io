@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Editor, LASER_POINTS } from '../src/editor.js';
+import { Editor, followEdit, LASER_POINTS } from '../src/editor.js';
 import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, drawOrder, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
 import { readItem } from '../src/svgfile.js';
 
@@ -505,6 +505,24 @@ test('a turned text box is hit where it is drawn, and keeps its turn when edited
   assert.equal(edited.rot, 90);
 });
 
+test('a text box moved, scaled or turned by a peer while it is written stays where the peer put it', () => {
+  const t = makeText({ id: 'box1', x: 0, y: 0, text: 'hello', size: 24, color: '#000000', w: 50, h: 30, z: 1 });
+  const ed = setup([t]);
+  const editing = { item: t, x: t.x, y: t.y, size: t.size, color: t.color, rot: 0 };
+  ed.board.applyRemote([], [makeText({ ...t, x: 30, y: 500, size: 48, rot: 90 })]);
+  // the editor follows the box: its new place, turn and size
+  const e = followEdit(editing, ed.board.get('box1'));
+  assert.deepEqual([e.x, e.y, e.rot, e.size, e.color], [30, 500, 90, 48, '#000000']);
+  assert.equal(followEdit(e, ed.board.get('box1')), e); // nothing new: the same
+  // a size or colour chosen in the editor stays
+  const own = followEdit({ ...editing, size: 40, color: '#1f5fbf' }, ed.board.get('box1'));
+  assert.deepEqual([own.size, own.color], [40, '#1f5fbf']);
+  // and even with the place it had when editing started, the box is not moved back
+  const done = ed.commitText(t, { x: 0, y: 0, text: 'hello world', size: 48, color: '#000000', w: 90, h: 30 });
+  assert.deepEqual([done.x, done.y, done.rot], [30, 500, 90]);
+  assert.equal(ed.board.get('box1').y, 500);
+});
+
 test('the handle cannot make a stroke thicker than a board file may hold, nor a picture vanish', () => {
   const s = makeStroke({ id: 'h', tool: 'highlighter', color: '#ffd43b', size: 32, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
   const ed = setup([s]);
@@ -846,4 +864,21 @@ test('the selection\'s box follows the board: a move, an undo, a change from a p
   ed.board.applyRemote([s.id], []);
   assert.equal(ed.selectionBox(), null);
   assert.equal(ed.framesOnly(), false);
+});
+
+test('on a view-only board, pasting, duplicating, selecting all or writing text changes neither the board nor the tool', () => {
+  const s = makeStroke({ id: 's', tool: 'pen', color: '#000000', size: 2, pts: [10, 10, 0.5, 50, 50, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('lasso');
+  ed.setSelection(['s']);
+  ed.copy();
+  ed.board.readOnly = true;
+  ed.setTool('pan');
+  ed.paste();
+  ed.selectAll();
+  assert.deepEqual(ed.insertImages([{ asset: 'a'.repeat(64), w: 10, h: 10 }]), []);
+  assert.equal(ed.commitText(null, { x: 0, y: 0, text: 'hi', size: 24, color: '#000000', w: 10, h: 30 }), null);
+  assert.equal(ed.tool, 'pan');
+  assert.equal(ed.selection.size, 0);
+  assert.deepEqual([...ed.board.items.keys()], ['s']);
 });

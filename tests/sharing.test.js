@@ -4,7 +4,8 @@ import { newSecrets, linkKey, passwordKey, passwordCheck, signingKey, verifyingK
 import { parseHash, shareHash } from '../src/nav.js';
 import { Replica, cmp, checkItem } from '../src/sync.js';
 import { Session } from '../src/session.js';
-import { Board, makeStroke, makeText, plain } from '../src/board.js';
+import { Board, makeStroke, makeText, makeItem, plain, MAX_Z } from '../src/board.js';
+import { Editor } from '../src/editor.js';
 
 const stroke = (x, z = 1) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, 0, 0.5, x + 10, 0, 0.5], z });
 
@@ -640,4 +641,29 @@ test('a view link cannot speak for an editor: its name, its pointer, its bye', a
   await a.session.aware({ c: [1, 2] });
   await settle();
   assert.deepEqual(b.seen.at(-1), ['a', { c: [1, 2] }]);
+});
+
+test('an item at the highest z a peer may send does not make what is drawn here unsendable', () => {
+  const a = new Replica('aaaa'), b = new Replica('bbbb');
+  const A = new Board();
+  for (const z of [MAX_Z, -MAX_Z]) {
+    const { removed, added } = a.remote([{ id: `edge${z > 0 ? 'hi' : 'lo'}`, v: [1, 'mmmm'], item: plain(stroke(0, z)) }]);
+    A.applyRemote(removed, added);
+  }
+  assert.equal(A.items.size, 2);
+  const mine = stroke(50, A.nextZ());
+  A.commit([], [mine]);
+  assert.ok(mine.z <= MAX_Z);
+  assert.equal(b.remote(a.local({ removed: [], added: [mine] })).added.length, 1, 'the others take it');
+  // to the front, and to the back, past those at the limit: still within it
+  const ed = new Editor(A);
+  for (const where of ['front', 'back', 'forward', 'backward']) {
+    ed.setSelection([mine.id]);
+    ed.restack(where);
+    const now = A.get(mine.id);
+    assert.ok(Math.abs(now.z) <= MAX_Z, where);
+    assert.ok(checkItem(plain(now), now.id), where);
+  }
+  // a z past the limit is not taken from a peer
+  assert.equal(checkItem(plain(makeItem({ ...plain(stroke(0)), z: MAX_Z + 1 })), 'x'), null);
 });

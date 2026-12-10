@@ -31,7 +31,13 @@ test('the share is kept as stored the same way, and once shared a board stays so
   assert.equal(metaToPut({ id: 'b' }, { id: 'b', share }).share, undefined);
 });
 
-test('a board not stored yet is put as it is, its link included', () => {
+test('a board not stored yet is put as it is, its link included, when the save makes it', () => {
   const m = { id: 'n', name: 'N', github: g1 };
-  assert.equal(metaToPut(undefined, m), m);
+  assert.equal(metaToPut(undefined, m, { create: true }), m);
+});
+
+test('a save does not bring back a board deleted meanwhile (in another tab)', () => {
+  const m = { id: 'n', name: 'N', updated: 5 };
+  assert.equal(metaToPut(undefined, m), null);
+  assert.equal(metaToPut(undefined, m, { share: true, github: true }), null);
 });
