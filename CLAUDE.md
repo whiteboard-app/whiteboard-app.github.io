@@ -75,7 +75,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
   `toSVG`'s `macros`). Expansion is limited (`MAX_EXPANSION_DEPTH`, and `MAX_EXPANDED`
-  tokens and characters of `\text` made, shared by all the formulas of a text box; past them
+  tokens and their characters made, shared by all the formulas of a text box; past them
   the formula is an error), since boards are untrusted. `latex`, `parseRich` and `macrosUsed`
   never throw: one text box must never stop a board from opening or drawing. `render.js` keys a box's images by
   the definitions it uses (`macrosUsed`), so a changed definition redraws only those boxes.
