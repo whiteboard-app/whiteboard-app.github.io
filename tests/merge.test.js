@@ -138,3 +138,15 @@ test('restoring a version: what differs is replaced, what it lacks removed, the 
   assert.deepEqual(fingerprint(after), fingerprint(then));
   assert.deepEqual(restoreTo(after, then), { remove: [], add: [] });
 });
+
+test('an item is hashed once; a hash is of what the item is, not of the object', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000', size: 2, pts: [0, 0, 0.5, 10, 10, 0.5] });
+  const h = itemHash(s);
+  assert.equal(itemHash(s), h);
+  // the same item as a new (unfrozen) object
+  const copy = { ...s };
+  assert.equal(itemHash(copy), h);
+  copy.z = 7; // not frozen: not kept, so a change shows
+  assert.notEqual(itemHash(copy), h);
+  assert.equal(itemHash(s), h);
+});

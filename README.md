@@ -140,6 +140,8 @@ no installation, no account; your boards stay in your browser.
   *commit* writes it, *get changes* takes in what was committed elsewhere (opening the board
   does that too). When both changed, they are merged item by item: each side keeps its own
   changes, and where the same item was changed on both, the change made here wins.
+  Every tab with the board open follows its link: a commit, or *unlink*, in one shows in the
+  others. *unlink* waits for a commit or a pull on its way.
   *history* lists the commits that changed the board's file (when, who, and the message;
   *older* for more): *open* opens that version as a new board, a copy not linked to the
   file, and *restore* makes the board as it was then, its name and paper too — the drawing

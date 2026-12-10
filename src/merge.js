@@ -11,8 +11,18 @@
 
 import { plain } from './board.js';
 
+/** Items are frozen: each is hashed once (a linked board's state is worked out after every save). */
+const hashes = new WeakMap();
+
 /** A short hash of an item as stored (FNV-1a, 52 bits). */
 export function itemHash(it) {
+  if (!Object.isFrozen(it)) return hashOf(it);
+  let h = hashes.get(it);
+  if (h === undefined) hashes.set(it, h = hashOf(it));
+  return h;
+}
+
+function hashOf(it) {
   const s = JSON.stringify(plain(it));
   let h1 = 0x811c9dc5, h2 = 0x01000193;
   for (let i = 0; i < s.length; i++) {
