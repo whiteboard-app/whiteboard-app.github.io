@@ -179,7 +179,6 @@ export class Editor {
       this.#erase(wx, wy, wx, wy);
     } else if (tool === 'lasso') {
       const box = this.selectionBox();
-      const pad = SELECTION_PAD_PX / this.camera.zoom;
       const handle = this.handleAt(e.x, e.y);
       if (handle === 'turn') {
         // the turning handle: turn about the middle of the selection
@@ -188,17 +187,12 @@ export class Editor {
         this.#setHidden(new Set(this.selection));
       } else if (handle === 'scale') {
         this.#startScale(box, wx, wy);
-      } else if (this.frameLabelAt(e.x, e.y)) {
-        this.#pressLabel(this.frameLabelAt(e.x, e.y), e, wx, wy);
-      } else if (box && !this.framesOnly() && contains(inflate(box, pad), wx, wy)) {
-        // (selected frames alone are moved by their name: inside them, the lasso takes what is on them)
-        this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
-        this.#setHidden(new Set(this.selection));
       } else {
-        const hit = this.movableAt(e.x, e.y);
-        if (hit) {
+        const at = this.lassoTarget(e.x, e.y);
+        if (at?.frame) this.#pressLabel(at.frame, e, wx, wy);
+        else if (at) {
           // a text box or a picture: take it and drag it at once, no lasso needed
-          this.setSelection([hit.id]);
+          if (at.item) this.setSelection([at.item.id]);
           this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
           this.#setHidden(new Set(this.selection));
         } else {
@@ -409,6 +403,23 @@ export class Editor {
     return labelAt(this.board.frames(), wx, wy, this.camera.zoom);
   }
 
+  /**
+   * What a press of the lasso at screen point (x, y) takes, its handles aside: the selection
+   * ({selection: true}, inside its box), a text box or picture ({item}), a frame's name
+   * ({frame}), or nothing (null: a lasso is drawn). Frames are drawn under everything, so
+   * what covers a name is taken first. Selected frames alone are moved by their name: inside
+   * them, the lasso takes what is on them.
+   */
+  lassoTarget(x, y) {
+    const [wx, wy] = cam.toWorld(this.camera, x, y);
+    const box = this.framesOnly() ? null : this.selectionBox();
+    if (box && contains(inflate(box, SELECTION_PAD_PX / this.camera.zoom), wx, wy)) return { selection: true };
+    const item = this.movableAt(x, y);
+    if (item) return { item };
+    const frame = this.frameLabelAt(x, y);
+    return frame ? { frame } : null;
+  }
+
   /** A press on a frame's name: a click renames it, a drag moves it (pointerMove). */
   #pressLabel(frame, e, wx, wy) {
     this.gesture = { kind: 'label', frame, at: [e.x, e.y], start: [wx, wy] };
@@ -561,9 +572,7 @@ export class Editor {
   }
 
   /** Whether what is selected is frames and nothing else. */
-  framesOnly() {
-    return this.selection.size > 0 && this.#selected().every((it) => it.kind === 'frame');
-  }
+  framesOnly() { return this.#known().framesOnly; }
 
   /** The selection's handle under screen point (x, y), if any: 'turn' or 'scale'. */
   handleAt(x, y) {
@@ -584,12 +593,31 @@ export class Editor {
     return [(box[0] + box[2]) / 2, box[1] - (SELECTION_PAD_PX + TURN_PX) / z];
   }
 
-  #selected() {
-    return [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
+  #selected() { return this.#known().items; }
+
+  /**
+   * The selected items bottom to top, their box and whether they are frames alone: worked out
+   * again only when the selection (a new Set each time) or the board changed, as the pointer
+   * asks for them at every move.
+   */
+  #known() {
+    const k = this.#cache;
+    if (k && k.selection === this.selection && k.board === this.board && k.version === this.board.version) return k;
+    const items = [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
+    let box = null;
+    for (const it of items) box = union(box, it.bbox);
+    this.#cache = {
+      selection: this.selection, board: this.board, version: this.board.version,
+      items, box, framesOnly: items.length > 0 && items.every((it) => it.kind === 'frame'),
+    };
+    return this.#cache;
   }
 
+  /** @type {{selection: Set<string>, board: Board, version: number, items: Item[], box: import('./geometry.js').BBox|null, framesOnly: boolean} | null} */
+  #cache = null;
+
   /** The selected items, bottom to top: what a picture or file of the selection shows. */
-  selectedItems() { return this.#selected(); }
+  selectedItems() { return [...this.#selected()]; }
 
   #addPoint(g, e, first, last = false) {
     const [rx, ry] = cam.toWorld(this.camera, e.x, e.y);
@@ -787,7 +815,7 @@ export class Editor {
     this.setSelection([]);
   }
 
-  selectionBox() { return this.selection.size ? this.board.bounds(this.selection) : null; }
+  selectionBox() { return this.#known().box; }
 
   selectAll() {
     this.setTool('lasso');
@@ -802,7 +830,7 @@ export class Editor {
 
   copy() {
     if (!this.selection.size) return false;
-    this.clipboard = this.#selected();
+    this.clipboard = [...this.#selected()];
     const boxes = definingBoxes(this.clipboard, this.board.items.values());
     this.clipboardDefs = { boxes, macros: collectMacros([...boxes, ...this.clipboard]) };
     this.pasteCount = 0;
@@ -842,7 +870,8 @@ export class Editor {
 
   /**
    * Restack the selection: 'front' and 'back' to the very top or bottom, 'forward' and
-   * 'backward' past the next item it overlaps. Order within the selection is kept.
+   * 'backward' past the next item it overlaps that this shows on the screen. Order within the
+   * selection is kept.
    */
   restack(where) {
     const sel = this.#selected();
@@ -857,20 +886,38 @@ export class Editor {
       zs = sel.map((_, k) => low + k);
     } else {
       const lo = sel[0].z, hi = sel[sel.length - 1].z;
-      const overlapping = others.filter((it) => intersects(it.bbox, box));
-      if (where === 'forward') {
-        const next = overlapping.find((it) => it.z > hi);
-        if (!next) return;
+      // frames are drawn under everything else whatever their z: past them, nothing would show
+      const frames = sel.filter((it) => it.kind === 'frame').length;
+      const overlapping = others.filter((it) => intersects(it.bbox, box) &&
+        (frames === sel.length ? it.kind === 'frame' : frames > 0 || it.kind !== 'frame'));
+      // just above `next`, or just below `prev`
+      const past = (next) => {
         const after = others.find((it) => it.z > next.z);
         const top = after ? after.z : next.z + sel.length + 1;
-        zs = sel.map((_, k) => next.z + ((top - next.z) * (k + 1)) / (sel.length + 1));
-      } else {
-        const prev = overlapping.filter((it) => it.z < lo).pop();
-        if (!prev) return;
+        return sel.map((_, k) => next.z + ((top - next.z) * (k + 1)) / (sel.length + 1));
+      };
+      const under = (prev) => {
         const before = others.filter((it) => it.z < prev.z).pop();
         const bottom = before ? before.z : prev.z - sel.length - 1;
-        zs = sel.map((_, k) => bottom + ((prev.z - bottom) * (k + 1)) / (sel.length + 1));
+        return sel.map((_, k) => bottom + ((prev.z - bottom) * (k + 1)) / (sel.length + 1));
+      };
+      // the order the selection and what it overlaps are drawn in, the selection at `zs`: a
+      // step that leaves it as it was (highlighter stays under ink between two pictures) is
+      // not taken, and the next one is tried
+      const near = new Set([...sel, ...overlapping].map((it) => it.id));
+      const shown = (zs) => {
+        const moved = sel.map((it, k) => ({ ...it, z: zs[k] }));
+        return drawOrder([...others, ...moved].sort((a, b) => a.z - b.z)).filter((it) => near.has(it.id)).map((it) => it.id).join(' ');
+      };
+      const now = shown(sel.map((it) => it.z));
+      const forward = where === 'forward';
+      const passed = forward ? overlapping.filter((it) => it.z > hi) : overlapping.filter((it) => it.z < lo).reverse();
+      zs = null;
+      for (const it of passed) {
+        const t = forward ? past(it) : under(it);
+        if (shown(t) !== now) { zs = t; break; }
       }
+      if (!zs) return;
     }
     this.board.commit(sel, sel.map((it, k) => makeItem({ ...it, z: zs[k] })));
   }

@@ -53,7 +53,8 @@ no installation, no account; your boards stay in your browser.
   copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
   everything. A colour picked while strokes or text are selected recolours them; the arrows
   that replace the widths move the selection to the front or back, or one step forward or
-  backward (`Ctrl+Shift+]`, `Ctrl+]`, `Ctrl+[`, `Ctrl+Shift+[`). Things stack in the order
+  backward (`Ctrl+Shift+]`, `Ctrl+]`, `Ctrl+[`, `Ctrl+Shift+[`), past the next thing it
+  overlaps that it is then drawn over (or under). Things stack in the order
   they were made, except that highlighter always goes under writing. Pasting text
   from elsewhere makes a text box of it.
 - **Insert space** (`I`): press where the space should go and drag down; everything wholly
@@ -64,7 +65,8 @@ no installation, no account; your boards stay in your browser.
   is. Letting go is one step, undone with `Ctrl+Z`.
 - **Slides** (`F`, the frame tool): drag a rectangle to make a frame, a slide, named
   *Slide 1*, *Slide 2*… above its corner. Click its name (with the frame tool or the lasso)
-  to rename it; drag its name to move the slide with everything wholly on it, in one step;
+  to rename it (with the lasso, unless the selection, a text box or a picture is over it);
+  drag its name to move the slide with everything wholly on it, in one step;
   its corner handle resizes the frame alone. Frames are drawn under everything, as thin
   outlines, and stay upright when what is around them is turned. The eraser leaves them
   alone, and the lasso takes one only when it goes all round it. *slides* (bottom right)

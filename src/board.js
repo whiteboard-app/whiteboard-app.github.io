@@ -192,6 +192,8 @@ export class Board {
     this.listeners = new Set();
     /** a board seen through a view link: nothing can change it from here */
     this.readOnly = false;
+    /** counts the changes: what is worked out from the items holds while it is the same */
+    this.version = 0;
     for (const it of items) this.#put(it);
   }
 
@@ -332,6 +334,7 @@ export class Board {
   }
 
   #put(it) {
+    this.version++;
     if (it.kind === 'image') this.#pictureZs = null;
     if (it.kind === 'frame') this.#frames = null;
     this.items.set(it.id, it);
@@ -340,6 +343,7 @@ export class Board {
   }
 
   #apply(removed, added, remote = false) {
+    this.version++;
     for (const it of removed) {
       if (it.kind === 'image') this.#pictureZs = null;
       if (it.kind === 'frame') this.#frames = null;

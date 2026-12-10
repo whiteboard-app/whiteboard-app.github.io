@@ -89,7 +89,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   only the selection.
 - Items are drawn in `drawOrder` (board.js) — the stacking order (z), except that between
   two pictures highlighter goes under ink and text — on the board and in the .svg alike.
-  `Editor.restack` moves the selection to the front / back or one step past what it overlaps.
+  `Editor.restack` moves the selection to the front / back or one step past what it overlaps
+  (skipping steps that would not change what is drawn: past a frame, highlighter past ink).
 - Shapes are strokes: holding the pen still (`HOLD_MS`; ui.js runs the timer and calls
   `Editor.hold`) has `shapes.js` recognise the stroke as a line, arrow, rectangle, ellipse or
   triangle and give the points that draw it clean (corners as repeated points, so they stay
@@ -113,7 +114,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   the paper and the tiles (`Board.frames()`), lines and names a fixed size on the screen; in
   the .svg as outlines with `<text>` names. The slides are `slides(items)`: by `order`, then
   z, then id; moving one is `reorder` (all numbered again) as one commit. A frame's name is
-  hit with `labelAt` (an estimated width); dragged, it moves the frame and what lies wholly
+  hit with `labelAt` (an estimated width), but the lasso takes the selection's box or a text
+  box or picture over it first (`Editor.lassoTarget`, which the hover cursor uses too); dragged, it moves the frame and what lies wholly
   in it (`contents`). Names are cut to the frame's width by halving (`cutName`, kept per name
   and width in render.js), and not shown on a frame too small on the screen (`labelShown`).
   The lasso takes a frame only wholly inside it. Presenting (ui.js) fits `slideCamera`

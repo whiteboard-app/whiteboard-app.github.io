@@ -2496,14 +2496,12 @@ function wireCanvas(canvas) {
     run(touches.move(point(e)), e);
     sendAwareness();
     if (touches.owner === null && e.pointerType !== 'touch' && ['lasso', 'text', 'frame'].includes(editor.tool)) {
-      // over what a drag would move: the selection, a frame's name, a text box or picture (in
-      // the text tool a picture only: a text box there is clicked to be edited)
-      const box = editor.tool === 'lasso' && !editor.framesOnly() ? editor.selectionBox() : null;
-      const [wx, wy] = editor.pointer;
-      const inBox = !!box && wx >= box[0] && wx <= box[2] && wy >= box[1] && wy <= box[3];
-      const label = editor.tool !== 'text' && !inBox && !!editor.frameLabelAt(e.clientX, e.clientY);
-      const hit = inBox || label || editor.tool === 'frame' ? null : editor.movableAt(e.clientX, e.clientY);
-      const over = inBox || label || (!!hit && (editor.tool === 'lasso' || hit.kind === 'image'));
+      // over what a drag would move: with the lasso the selection, a text box or picture, or a
+      // frame's name, as a press takes them; with the frame tool a frame's name; with the text
+      // tool a picture (a text box there is clicked to be edited)
+      const over = editor.tool === 'lasso' ? !!editor.lassoTarget(e.clientX, e.clientY)
+        : editor.tool === 'frame' ? !!editor.frameLabelAt(e.clientX, e.clientY)
+          : editor.movableAt(e.clientX, e.clientY)?.kind === 'image';
       const handle = editor.handleAt(e.clientX, e.clientY);
       if (over !== overSelection || handle !== overHandle) { overSelection = over; overHandle = handle; updateCursor(); }
     }
