@@ -219,6 +219,20 @@ test('macros: text put into \\text{…} counts, and a text box has one budget fo
   assert.match(toXML(many.at(-1).math), /wb-err/);
 });
 
+test('macros: a long number or command name copied counts by its characters', () => {
+  // ten copies, four deep, of 19,000 digits would be 190 MB of MathML from a 19 KB box
+  const copies = collectMacros([box('$\\newcommand\\a[1]{#1#1#1#1#1#1#1#1#1#1}$')]);
+  for (const long of ['1'.repeat(19000), `\\${'x'.repeat(19000)}`, `\\begin{${'x'.repeat(19000)}}`]) {
+    const t = Date.now();
+    const xml = parseRich(`$\\a{\\a{\\a{\\a{${long}}}}}$`, copies).map((s) => ('math' in s ? toXML(s.math) : s.text)).join('');
+    assert.ok(Date.now() - t < 500, 'fast');
+    assert.ok(xml.length < 50000, 'small');
+    assert.match(xml, /wb-err/);
+  }
+  // once is still fine
+  assert.doesNotMatch(toXML(latex(`\\a{${'1'.repeat(1000)}}`, false, { macros: copies })), /wb-err/);
+});
+
 test('macros: which a text box uses, for knowing when to draw it again', () => {
   const macros = collectMacros([box('$\\newcommand{\\R}{\\mathbb{R}} \\newcommand{\\Rn}{\\R^n} \\newcommand{\\C}{\\mathbb{C}}$')]);
   assert.equal(macrosUsed('$\\Rn$', macros), 'R=0:\\mathbb{R}\nRn=0:\\R^n', 'through other macros too');

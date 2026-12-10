@@ -163,14 +163,45 @@ export function readItem(raw, z) {
 /** The pictures kept in a file: asset id → {type, base64}. Only those that look right. */
 export function readAssets(text) {
   const out = new Map();
-  for (const m of text.matchAll(/<image\b[^>]*>/g)) {
+  // A tag ends at the next < at the latest, so that a file of unclosed tags takes linear time.
+  for (const m of text.matchAll(/<image\b[^<>]*>/g)) {
     const tag = m[0];
     const id = /\bid="asset-([0-9a-f]{64})"/.exec(tag)?.[1];
-    // base64 that atob reads: whole groups of 4, the last one maybe short or padded
-    const href = /\bhref="data:(image\/(?:png|jpeg|gif|webp));base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?)"/.exec(tag);
-    if (id && href && href[2]) out.set(id, { type: href[1], base64: href[2] });
+    const href = /\bhref="data:(image\/(?:png|jpeg|gif|webp));base64,([^"]*)"/.exec(tag);
+    if (id && href && isBase64(href[2])) out.set(id, { type: href[1], base64: href[2] });
   }
   return out;
+}
+
+/**
+ * Whether atob reads a string: whole groups of 4, the last one maybe short or padded. Checked
+ * without a repeated group, which overflows V8's regexp stack on a picture of a few MB.
+ */
+function isBase64(s) {
+  const body = s.replace(/={1,2}$/, '');
+  const pad = s.length - body.length;
+  if (!body || /[^A-Za-z0-9+/]/.test(body) || body.length % 4 === 1) return false;
+  return !pad || s.length % 4 === 0;
+}
+
+/**
+ * The JSON in a file's <metadata id="whiteboard"><![CDATA[…]]></metadata>, or null. Only the
+ * first such element is read, and found without rescanning, so that a hostile file takes
+ * linear time.
+ */
+function boardData(text) {
+  let tag;
+  for (const m of text.matchAll(/<metadata\b[^<>]*>/g)) if (/\bid="whiteboard"/.test(m[0])) { tag = m; break; }
+  if (!tag) return null;
+  const cdata = /\s*<!\[CDATA\[/y;
+  cdata.lastIndex = tag.index + tag[0].length;
+  if (!cdata.test(text)) return null;
+  const start = cdata.lastIndex;
+  const end = text.indexOf(']]>', start);
+  if (end < 0) return null;
+  const close = /\s*<\/metadata>/y;
+  close.lastIndex = end + 3;
+  return close.test(text) ? text.slice(start, end) : null;
 }
 
 const KEPT_ID = /^[a-z0-9]{1,40}$/;
@@ -183,10 +214,10 @@ const KEPT_ID = /^[a-z0-9]{1,40}$/;
  * @returns {{name: string, background: string, surface: string, items: import('./board.js').Item[], assets: Map<string, {type: string, base64: string}>, skipped: number}}
  */
 export function fromSVG(text, { keep = false } = {}) {
-  const m = /<metadata\b[^>]*\bid="whiteboard"[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/metadata>/.exec(text);
-  if (!m) throw new Error('This SVG is not a whiteboard file (it has no board data in it).');
+  const json = boardData(text);
+  if (json === null) throw new Error('This SVG is not a whiteboard file (it has no board data in it).');
   let data;
-  try { data = JSON.parse(m[1]); } catch { throw new Error('The board data in this file is damaged.'); }
+  try { data = JSON.parse(json); } catch { throw new Error('The board data in this file is damaged.'); }
   if (!data || data.format !== FORMAT) throw new Error('This SVG is not a whiteboard file.');
   if (!(data.version <= VERSION)) throw new Error('This file was made by a newer version of whiteboard.');
   const assets = readAssets(text);

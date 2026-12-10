@@ -243,9 +243,9 @@ export function tokenize(s) {
 // Expansion is TeX's: a macro's arguments are balanced {groups} or single tokens, and what it
 // expands to is expanded again. A board is untrusted, so expansion stops, and the formula is
 // shown as an error, past MAX_EXPANSION_DEPTH nested expansions or MAX_EXPANDED tokens made:
-// a macro that calls itself ends there. The characters of the text a macro puts into \text{…}
-// count too, and the formulas of one text box share the budget, so that a box can never grow
-// past it however its macros nest.
+// a macro that calls itself ends there. The characters of the tokens a macro makes (digits,
+// command names, the text it puts into \text{…}) count too, and the formulas of one text box
+// share the budget, so that a box can never grow past it however its macros nest.
 
 export const MAX_EXPANSION_DEPTH = 32;
 export const MAX_EXPANDED = 20000;
@@ -401,8 +401,11 @@ export function sameMacros(a, b) {
   return true;
 }
 
-/** What a token costs of the budget: one, and the characters of its text. */
-const cost = (t) => 1 + (t.text?.length ?? 0);
+/**
+ * What a token costs of the budget: one, and its characters (a number's digits, a command's
+ * name, the text of \text{…}), so that a long one copied many times runs the budget out.
+ */
+const cost = (t) => 1 + (t.text?.length ?? 0) + (t.num?.length ?? 0) + (t.cmd?.length ?? 0) + (t.begin?.length ?? 0) + (t.end?.length ?? 0);
 
 /**
  * A formula's tokens with the macros expanded, and the definitions in it made `def` tokens.

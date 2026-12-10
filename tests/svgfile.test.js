@@ -185,3 +185,29 @@ test('a file of some items only is framed around them, and holds only them', () 
   assert.equal(back.name, 'Board (selection)');
   assert.ok(!svg.includes(near.id));
 });
+
+test('a picture of several MB is read back', () => {
+  // a repeated group in a regexp overflowed V8's stack at about 3.4 MB of picture
+  const big = 'A'.repeat(8 * 1024 * 1024);
+  const img = makeImage({ x: 0, y: 0, w: 10, h: 10, asset: A, z: 1 });
+  const back = fromSVG(toSVG([img], {}, new Map([[A, `data:image/jpeg;base64,${big}`]])));
+  assert.equal(back.items.length, 1);
+  assert.equal(back.assets.get(A).base64.length, big.length);
+});
+
+test('hostile files are read in linear time', () => {
+  const meta = `<metadata id="whiteboard"><![CDATA[${JSON.stringify({ format: 'whiteboard', version: 2, items: [] })}]]></metadata>`;
+  const files = [
+    `<svg>${meta}${'<image '.repeat(100000)}`,
+    `<svg>${'<metadata id="whiteboard"><![CDATA[x'.repeat(40000)}`,
+    `<svg><metadata ${'id="whiteboard"'.repeat(50000)}`,
+    `<svg>${meta}<image id="asset-${A}" ${'href="data:image/png;base64,'.repeat(50000)}`,
+  ];
+  for (const f of files) {
+    const t = Date.now();
+    try { fromSVG(f); } catch (e) { assert.match(e.message, /not a whiteboard file/); }
+    assert.ok(Date.now() - t < 500, `${f.length} characters read in ${Date.now() - t} ms`);
+  }
+  // the board data is the first whiteboard <metadata>; others are passed over
+  assert.equal(fromSVG(`<svg><metadata id="other"/>${meta.replace('"items":[]', '"items":[],"name":"B"')}</svg>`).name, 'B');
+});
