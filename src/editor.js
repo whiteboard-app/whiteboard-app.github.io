@@ -837,14 +837,18 @@ export class Editor {
   /**
    * Put a PDF's pages on the board as pictures `{asset, w, h}` (units: their own size, not
    * fitted to the view), one under another, the first one's middle at `at`, or else right of
-   * all that is on the board (`besideBox`): a PDF is big, and covers nothing there. One step;
-   * they are selected.
+   * all that is on the board (`besideBox`): a PDF is big, and covers nothing there. Each page
+   * gets a frame of its rectangle named `names[k]`, its slides after those there are. One
+   * step; they are selected. Returns the pictures, then the frames.
    */
-  insertPages(pages, at = null) {
+  insertPages(pages, at = null, names = []) {
     if (!pages.length || this.board.readOnly) return [];
     const view = cam.viewRect(this.camera, this.width, this.height);
     const spots = pageLayout(pages, at ?? besideBox(this.board.bounds(), pages[0], view));
-    const items = pages.map((p, k) => makeImage({ asset: p.asset, w: p.w, h: p.h, ...spots[k], z: this.board.nextZ() }));
+    const pictures = pages.map((p, k) => makeImage({ asset: p.asset, w: p.w, h: p.h, ...spots[k], z: this.board.nextZ() }));
+    const first = nextOrder(this.board.items.values());
+    const frames = pages.map((p, k) => makeFrame({ ...spots[k], w: p.w, h: p.h, name: cleanName(names[k] ?? `Page ${k + 1}`), order: first + k, z: this.board.nextZ() }));
+    const items = [...pictures, ...frames];
     this.board.commit([], items);
     this.setTool('lasso');
     this.setSelection(items.map((it) => it.id));

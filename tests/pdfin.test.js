@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPDF, namedPDF, pageRaster, pageLayout, besideBox, UNITS_PER_PT, PAGE_MAX_SIDE, PAGE_MAX_PIXELS, PAGE_GAP } from '../src/pdfin.js';
+import { isPDF, namedPDF, pageRaster, pageLayout, besideBox, pageName, UNITS_PER_PT, PAGE_MAX_SIDE, PAGE_MAX_PIXELS, PAGE_GAP } from '../src/pdfin.js';
 import { Editor } from '../src/editor.js';
-import { Board } from '../src/board.js';
+import { Board, makeFrame, MAX_FRAME_NAME } from '../src/board.js';
+import { slides } from '../src/frames.js';
+import { pdfPages } from '../src/pdf.js';
 
 const bytes = (s) => new TextEncoder().encode(s);
 
@@ -55,12 +57,13 @@ test('pages go one under another, the first one centred where it was put', () =>
 test('the pages are one step, kept at their size and selected', () => {
   const editor = new Editor(new Board());
   editor.resize?.(1200, 800);
-  const items = editor.insertPages([{ asset: 'a'.repeat(64), w: 793.71, h: 1122.52 }, { asset: 'b'.repeat(64), w: 793.71, h: 1122.52 }], [0, 0]);
+  const all = editor.insertPages([{ asset: 'a'.repeat(64), w: 793.71, h: 1122.52 }, { asset: 'b'.repeat(64), w: 793.71, h: 1122.52 }], [0, 0]);
+  const items = all.filter((it) => it.kind === 'image');
   assert.equal(items.length, 2);
   assert.deepEqual(items.map((it) => [it.kind, it.w, it.h]), [['image', 793.71, 1122.52], ['image', 793.71, 1122.52]]);
   assert.ok(items[1].y > items[0].y + items[0].h);
   assert.equal(editor.tool, 'lasso');
-  assert.deepEqual([...editor.selection].sort(), items.map((it) => it.id).sort());
+  assert.deepEqual([...editor.selection].sort(), all.map((it) => it.id).sort());
   // with no place given, beside what is there: they cover nothing
   const more = editor.insertPages([{ asset: 'c'.repeat(64), w: 500, h: 700 }]);
   assert.ok(more[0].x > items[0].x + items[0].w && more[0].y === items[0].y);
@@ -70,4 +73,30 @@ test('the pages are one step, kept at their size and selected', () => {
   const ro = new Editor(new Board());
   ro.board.readOnly = true;
   assert.deepEqual(ro.insertPages([{ asset: 'a'.repeat(64), w: 10, h: 10 }]), []);
+});
+
+test('each page is a slide of its rectangle: exported as .pdf, the same pages come back', () => {
+  const editor = new Editor(new Board([makeFrame({ x: -5000, y: 0, w: 100, h: 100, name: 'Intro', order: 1 })]));
+  const pages = [{ asset: 'a'.repeat(64), w: 793.71, h: 1122.52 }, { asset: 'b'.repeat(64), w: 1056, h: 816 }];
+  const all = editor.insertPages(pages, [0, 0], [pageName('lecture.pdf', 1), pageName('lecture.pdf', 2)]);
+  const pics = all.filter((it) => it.kind === 'image'), frames = all.filter((it) => it.kind === 'frame');
+  assert.equal(frames.length, 2);
+  for (let k = 0; k < 2; k++) assert.deepEqual([frames[k].x, frames[k].y, frames[k].w, frames[k].h], [pics[k].x, pics[k].y, pics[k].w, pics[k].h]);
+  // after the slides there were, in page order
+  assert.deepEqual(slides([...editor.board.items.values()]).map((f) => f.name), ['Intro', 'lecture, page 1', 'lecture, page 2']);
+  const out = pdfPages([...editor.board.items.values()].filter((it) => it.id !== slides([...editor.board.items.values()])[0].id));
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.map((p) => [p.w, p.h]), [[793.71, 1122.52], [1056, 816]]);
+  editor.undo();
+  assert.equal(editor.board.items.size, 1, 'pages and frames are one step');
+});
+
+test('a page frame is named after the file and the page', () => {
+  assert.equal(pageName('Lecture 3.pdf', 2), 'Lecture 3, page 2');
+  assert.equal(pageName('notes.PDF', 1), 'notes, page 1');
+  assert.equal(pageName('', 7), 'Page 7');
+  assert.equal(pageName('a\nb.pdf', 1), 'a b, page 1');
+  const long = pageName('x'.repeat(500) + '.pdf', 12);
+  assert.ok(long.length <= MAX_FRAME_NAME && long.endsWith(', page 12'));
+  assert.ok(!/[\ud800-\udbff],/.test(pageName('a'.repeat(MAX_FRAME_NAME - 11) + '😀😀.pdf', 3)), 'no half an emoji');
 });
