@@ -206,6 +206,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   merged with the board by `merge3` (merge.js): each side keeps its own changes, here wins
   where both changed an item. A merge goes onto the board as one `commit` (one undo step,
   shared like any change).
+- Only `saveLink` and unlinking write `meta.github` (`putBoard(m, {github: true})`); any other
+  save keeps the link the store has (`metaToPut` in store.js, as for `share`), so that a tab
+  with an old copy cannot undo a commit. The other tabs are told (`LINKED`) and take it.
 - The history of a linked file is `commits` (github.js), and a version is `fileAt` its commit
   sha, read like any untrusted file. Restoring one is `restoreTo` (merge.js) of its items, read
   with `keep`, as one `commit`; the link (`sha`, `base`) stays, so the board shows as changed

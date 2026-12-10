@@ -55,6 +55,7 @@ const PEER = newId();
 const NAME = 'whiteboard:name';
 const COLOR = 'whiteboard:color'; // the colour chosen to be known by (people.js)
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
+const LINKED = 'whiteboard:linked'; // [board id, when]: its link to GitHub changed in another tab
 const SWEPT = 'whiteboard:swept'; // when the pictures no board uses were last swept (assets.js)
 /** @type {Replica} */ let replica = new Replica(PEER);
 /** @type {Session | null} */ let session = null;
@@ -426,11 +427,15 @@ function openFirstFound(e) {
 
 async function removeBoard(b) {
   if (!confirm(`Delete the board “${b.name}”? This cannot be undone.`)) return;
-  if (b.id === meta?.id) { dirty.clear(); clearTimeout(saveTimer); clearTimeout(thumbTimer); thumbStale = false; }
+  const open = b.id === meta?.id;
+  if (open) {
+    dirty.clear(); clearTimeout(saveTimer); clearTimeout(viewTimer); clearTimeout(thumbTimer); thumbStale = false;
+    // from now on nothing saves it again (a change from another tab, the camera's timer)
+    meta = null;
+  }
   await store.deleteBoard(b.id);
   scheduleSweep(5000); // its pictures, if no other board uses them
-  if (b.id === meta?.id) {
-    meta = null;
+  if (open) {
     if (localStorage.getItem(LAST) === b.id) localStorage.removeItem(LAST);
     history.replaceState(null, '', location.pathname + location.search);
     navigate();
@@ -523,7 +528,7 @@ const readOnly = () => !!(meta?.share && !meta.share.d);
  * tabs are told, and take the new keys.
  */
 async function saveShare(m) {
-  await store.putBoard({ ...m }, true);
+  await store.putBoard({ ...m }, { share: true });
   try { localStorage.setItem(SHARED, JSON.stringify([m.id, Date.now()])); } catch { /* no storage: the other tabs learn on reload */ }
 }
 
@@ -1456,7 +1461,7 @@ async function addBoard(data, extra = {}) {
   m.surface = data.surface;
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
   if (b) m.camera = fit(b, innerWidth, innerHeight);
-  await store.saveChange(m, [], data.items.map(plain));
+  await store.saveChange(m, [], data.items.map(plain), { github: true });
   if (data.skipped) toast(`${data.skipped} item(s) in the file could not be read and were left out.`);
   location.hash = hashFor(m.id);
   toggleBoards(false);
@@ -1663,9 +1668,33 @@ const viewOnly = () => new Error('This board is view-only here: it cannot be sav
 /** Save a board's link to its file: into the board it belongs to, even when another one is open now. */
 async function saveLink(m, g) {
   m.github = g;
-  if (meta === m) { await store.putBoard({ ...meta }); return; }
-  const stored = await store.getBoard(m.id);
-  if (stored) await store.putBoard({ ...stored, github: g });
+  if (meta === m) await store.putBoard({ ...meta }, { github: true });
+  else {
+    const stored = await store.getBoard(m.id);
+    if (!stored) return;
+    await store.putBoard({ ...stored, github: g }, { github: true });
+  }
+  linkSaved(m.id);
+}
+
+/**
+ * Tell the other tabs that a board's link to GitHub changed: any other save keeps the link the
+ * store has (store.js's metaToPut), and a tab with the board open takes the new one.
+ */
+function linkSaved(id) {
+  try { localStorage.setItem(LINKED, JSON.stringify([id, Date.now()])); } catch { /* no storage: the other tabs learn on reload */ }
+}
+
+/** Another tab linked this board to GitHub, committed it, took in its file or unlinked it. */
+async function linkChanged(e) {
+  if (e.key !== LINKED || !meta) return;
+  let id;
+  try { [id] = JSON.parse(e.newValue); } catch { return; }
+  if (id !== meta.id) return;
+  const m = await store.getBoard(id);
+  if (!m || meta?.id !== id) return;
+  if (m.github) meta.github = m.github; else delete meta.github;
+  updateGitHub();
 }
 
 /** Take in the file as it is on GitHub now (`remote`), merged with the board here (merge.js). */
@@ -1795,20 +1824,27 @@ function ghCheck() {
 
 function ghUnlink() {
   const g = meta?.github;
-  if (!g || !confirm(`Forget that this board is ${g.path} in ${g.owner}/${g.repo}? The board stays here, and the file stays on GitHub.`)) return;
+  if (!g) return;
+  // a commit or a pull on its way would link it again when it returns
+  if (ghBusy) { toast('Wait for the GitHub action to finish, then unlink.'); return; }
+  if (!confirm(`Forget that this board is ${g.path} in ${g.owner}/${g.repo}? The board stays here, and the file stays on GitHub.`)) return;
   delete meta.github;
-  store.putBoard({ ...meta }).catch(saveFailed);
+  const id = meta.id;
+  store.putBoard({ ...meta }, { github: true }).then(() => linkSaved(id), saveFailed);
   updateGitHub();
 }
 
 /** The .svg files of the repository chosen under "open a board from GitHub". */
+let ghListing = 0;
 async function listGitHubFiles() {
   const repo = ghRepos?.find((r) => r.full === $('ghOpenRepo').value);
   const list = $('ghFiles');
+  const n = ++ghListing;
   list.replaceChildren();
   if (!repo) return;
   let r;
-  try { r = await gh.svgFiles(repo.owner, repo.name, repo.defaultBranch); } catch (e) { toast(e.message, 8000); return; }
+  try { r = await gh.svgFiles(repo.owner, repo.name, repo.defaultBranch); } catch (e) { if (n === ghListing) toast(e.message, 8000); return; }
+  if (n !== ghListing) return; // another repository was chosen meanwhile: its list comes
   if (!r.files.length) {
     const li = document.createElement('li');
     li.textContent = 'No .svg files here.';
@@ -2733,6 +2769,7 @@ export function start() {
   auth.onchange = () => { useCredentials().catch(() => {}).finally(updateGitHub); };
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   addEventListener('storage', shareChanged);
+  addEventListener('storage', linkChanged);
   $('shareStart').addEventListener('click', startSharing);
   $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });
   $('copyEdit').addEventListener('click', () => copyLink(true));

@@ -99,25 +99,36 @@ export async function loadItems(id) {
 }
 
 /**
- * Put a board's record. Its `share` is kept as stored unless `withShare`: another tab may have
- * shared the board (or stopped) since this one read it, and must not lose its keys.
+ * The record to put for a board (`meta`) over the one stored. Its `share` and its `github` are
+ * kept as stored unless `own` names them: another tab may have shared the board (or stopped),
+ * or linked it to a file on GitHub, committed it (a new sha and base) or unlinked it, since this
+ * one read it, and an old copy must not undo that. With no record stored, `meta` is put as it is.
+ * Pure.
+ * @param {BoardMeta | undefined} stored  @param {BoardMeta} meta
+ * @param {{share?: boolean, github?: boolean}} [own]  the fields `meta` decides
  */
-function putMeta(boards, meta, withShare) {
-  if (withShare) { boards.put(meta); return; }
-  const req = boards.get(meta.id);
-  req.onsuccess = () => {
-    const { share, ...rest } = meta;
-    const stored = req.result?.share;
-    // (and once shared, it was: another tab may have stopped sharing it meanwhile)
-    if (req.result?.shared) rest.shared = true;
-    boards.put(stored ? { ...rest, share: stored } : rest);
-  };
+export function metaToPut(stored, meta, own = {}) {
+  if (!stored) return meta;
+  const { share, github, ...rest } = meta;
+  const s = own.share ? share : stored.share;
+  const g = own.github ? github : stored.github;
+  // (and once shared, it was: another tab may have stopped sharing it meanwhile)
+  if (stored.shared) rest.shared = true;
+  return { ...rest, ...(s ? { share: s } : {}), ...(g ? { github: g } : {}) };
 }
 
-/** @param {BoardMeta} meta  @param {boolean} [withShare]  its `share` too (see putMeta) */
-export async function putBoard(meta, withShare = false) {
+function putMeta(boards, meta, own) {
+  const req = boards.get(meta.id);
+  req.onsuccess = () => { boards.put(metaToPut(req.result, meta, own)); };
+}
+
+/**
+ * @param {BoardMeta} meta
+ * @param {{share?: boolean, github?: boolean}} [own]  its `share`, its `github`, as given (see metaToPut)
+ */
+export async function putBoard(meta, own = {}) {
   const tx = (await db()).transaction('boards', 'readwrite');
-  putMeta(tx.objectStore('boards'), meta, withShare);
+  putMeta(tx.objectStore('boards'), meta, own);
   return done(tx);
 }
 
@@ -126,14 +137,14 @@ export async function putBoard(meta, withShare = false) {
  * (items with their versions, and the deletions a shared board remembers). A picture an item
  * put here uses loses its mark (sweepAssets), in the same transaction: one used again (an
  * undo, a paste, another tab's change) gets its full day again once it is unused again.
- * @param {BoardMeta} meta
+ * @param {BoardMeta} meta  @param {{share?: boolean, github?: boolean}} [own]  see metaToPut
  */
-export async function saveChange(meta, removedIds, records) {
+export async function saveChange(meta, removedIds, records, own = {}) {
   const tx = (await db()).transaction(['boards', 'items', 'assets'], 'readwrite');
   const items = tx.objectStore('items');
   for (const id of removedIds) items.delete([meta.id, id]);
   for (const r of records) items.put({ ...r, b: meta.id });
-  putMeta(tx.objectStore('boards'), meta, false);
+  putMeta(tx.objectStore('boards'), meta, own);
   const assets = tx.objectStore('assets');
   for (const id of usedAssets(records)) {
     const req = assets.get(id);
