@@ -23,7 +23,7 @@ import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint, restoreTo } from './merge.js';
-import { SURFACES, inkOn } from './surface.js';
+import { SURFACES, inkOn, lookOf } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
@@ -34,7 +34,6 @@ import { slides, step, slideCamera, slideIn, slideAfter } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
-const THEME = 'whiteboard:theme';
 const RECENT = 'whiteboard:colors';
 const UNTITLED = 'Untitled board';
 
@@ -79,22 +78,16 @@ let followShown = '';
 
 // ---- theme --------------------------------------------------------------------
 
-function applyTheme(t) {
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
-}
-applyTheme(localStorage.getItem(THEME));
+// the controls follow the board: light on paper, dark on the blackboard
+localStorage.removeItem('whiteboard:theme'); // the switch it kept is gone
 
-function toggleTheme() {
-  const dark = document.documentElement.dataset.theme
-    ? document.documentElement.dataset.theme === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = dark ? 'light' : 'dark';
-  localStorage.setItem(THEME, next);
-  applyTheme(next);
-  renderer.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || renderer.accent;
-  renderer.request();
+function applyTheme(surface) {
+  const dark = surface === 'blackboard';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', lookOf(surface).fill);
+  if (renderer) renderer.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || renderer.accent;
 }
+applyTheme('paper');
 
 // ---- messages -----------------------------------------------------------------
 
@@ -212,6 +205,7 @@ function applySurface() {
   const s = surfaceOf();
   renderer.surface = s;
   document.body.classList.toggle('blackboard', s === 'blackboard');
+  applyTheme(s);
   $('surface').value = s;
   renderer.invalidateAll();
   if (editing) editing.el.style.color = shown(editing.color);
@@ -2695,7 +2689,6 @@ export function start() {
   $('saveSelSVG').addEventListener('click', () => exportAs('svg', true));
   $('saveSelPNG').addEventListener('click', () => exportAs('png', true));
   $('saveSelPDF').addEventListener('click', () => exportAs('pdf', true));
-  $('theme').addEventListener('click', toggleTheme);
   $('zoomIn').addEventListener('click', () => editor.zoomBy(1.25));
   $('zoomOut').addEventListener('click', () => editor.zoomBy(0.8));
   $('zoomLabel').addEventListener('click', () => editor.zoomTo(1));
