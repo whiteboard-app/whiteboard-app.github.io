@@ -66,3 +66,12 @@ test('every module parses (the browser-only ones are not imported by any test)',
     execFileSync(process.execPath, ['--check', new URL(`src/${f}`, root).pathname], { stdio: 'pipe' });
   }
 });
+
+test('presenting hides the panels, but not the colour wheel of the pens it keeps', () => {
+  const css = read('src/app.css');
+  const rule = css.slice(css.indexOf('body.slideshow .topleft'));
+  const hidden = rule.slice(0, rule.indexOf('{'));
+  assert.ok(hidden.includes('.panel'), 'the panels are hidden');
+  for (const sel of hidden.split(',').map((s) => s.trim())) assert.ok(!/\.panel$/.test(sel), `${sel} hides the colour panel too`);
+  assert.ok(read('index.html').includes('class="float panel colorpanel"'));
+});

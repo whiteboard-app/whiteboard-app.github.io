@@ -151,6 +151,9 @@ mtd.wb-right { text-align: right; }
   color-scheme: light;
 }
 .texteditor::placeholder { color: #9aa5b1; }
+/* on the blackboard the text shows as chalk: the box is the board's colour, see-through */
+body.blackboard .texteditor { background: rgba(30, 43, 39, 0.6); color-scheme: dark; }
+body.blackboard .texteditor::placeholder { color: #6d807a; }
 
 .board.tool-text { cursor: text; }
 .board.tool-text.over-selection { cursor: move; }
@@ -178,6 +181,8 @@ mtd.wb-right { text-align: right; }
   border-radius: 6px;
   padding: 4px 6px;
   width: 15em;
+  min-width: 4em;
+  flex: 0 1 auto;
   font-weight: 600;
   text-overflow: ellipsis;
 }
@@ -272,7 +277,7 @@ button.mode { padding: 3px 8px; }
 
 .topright { top: 12px; right: 12px; gap: 6px; padding-left: 8px; }
 
-.zoombar { bottom: 12px; right: 12px; }
+.zoombar { bottom: 12px; right: 12px; max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .zoombar select { min-height: 32px; margin-right: 4px; }
 .zoomlabel { min-width: 62px; font-variant-numeric: tabular-nums; }
 
@@ -280,7 +285,7 @@ button.mode { padding: 3px 8px; }
 
 .panel {
   top: 60px; left: 12px;
-  width: 340px;
+  width: 340px; max-width: calc(100vw - 24px);
   max-height: calc(100vh - 80px);
   flex-direction: column;
   align-items: stretch;
@@ -396,7 +401,9 @@ button.linkish { display: inline; min-height: 0; height: auto; padding: 0; borde
 .mycolors .colorchoice.auto { --c: var(--panel); width: auto; border-radius: 12px; padding: 0 8px; background: var(--panel); color: var(--ink-soft); font-size: 12px; }
 .mycolors .colorchoice.auto[aria-pressed="true"] { color: var(--accent); }
 /* following the presenter: who it is, and a button to stop (or follow again) */
-.followbar { top: 64px; left: 50%; transform: translateX(-50%); gap: 8px; padding: 4px 4px 4px 12px; white-space: nowrap; }
+.followbar { top: 64px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16px); gap: 8px; padding: 4px 4px 4px 12px; }
+#followText { min-width: 0; }
+.followbar .peerdot, .followbar button { flex: none; white-space: nowrap; }
 .followbar.following { border-color: var(--accent); }
 .followbar button { border-color: var(--rule-soft); }
 .dialog {
@@ -427,16 +434,21 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
   max-width: min(560px, 90vw);
 }
 
-/* narrow windows: the toolbar goes to the bottom, the rest stays out of its way */
+/* where the toolbar does not fit between the top corners (ui.js's layout), it goes to the
+   bottom, above the view bar */
+body.lowbar .toolbar { top: auto; bottom: var(--zoom-room, 60px); }
+/* where the top-right group does not fit beside the board's name, it goes below it, and the
+   panels and the follow bar below both */
+body.stacked .topright { top: 60px; }
+body.stacked .panel:not(.slidespanel) { top: 108px; max-height: calc(100vh - 128px); }
+body.stacked .followbar { top: 112px; }
 /* a narrow window: the avatars stand for the share button's label (ui.js shows two at most) */
 @media (max-width: 640px) {
   .topright:has(.people:not([hidden])) #shareLabel { display: none; }
   .people { padding-left: 2px; }
 }
 @media (max-width: 1300px) {
-  .toolbar { top: auto; bottom: 60px; }
   #boardName { width: 9em; }
-  .slidespanel { bottom: 110px; }
 }
 #ghFiles li { display: block; padding: 2px 8px; }
 /* the history of a linked board's file: when and who above, the message, two buttons */
@@ -471,7 +483,10 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
   font-weight: 500;
 }
 
-.slidespanel { top: auto; bottom: 60px; left: auto; right: 12px; width: 300px; }
+.slidespanel {
+  top: auto; bottom: var(--bar-room, 60px); left: auto; right: 12px;
+  width: 300px; max-width: calc(100vw - 24px); max-height: calc(100vh - var(--bar-room, 60px) - 72px);
+}
 .slidespanel button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
 .slidelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; counter-reset: slide; }
 .slidelist li { display: flex; align-items: center; gap: 2px; border-radius: 7px; counter-increment: slide; }
@@ -485,7 +500,7 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
 .slidebar { bottom: 12px; left: 50%; transform: translateX(-50%); gap: 4px; }
 .slidebar .icon { font-size: 20px; width: 36px; justify-content: center; }
 .slidecount { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
-body.slideshow .topleft, body.slideshow .topright, body.slideshow .zoombar, body.slideshow .panel,
+body.slideshow .topleft, body.slideshow .topright, body.slideshow .zoombar, body.slideshow .panel:not(.colorpanel),
 body.slideshow .followbar, body.slideshow #imageBtn, body.slideshow #redo,
 body.slideshow .toolbar [data-tool="lasso"], body.slideshow .toolbar [data-tool="text"],
 body.slideshow .toolbar [data-tool="space"], body.slideshow .toolbar [data-tool="frame"],

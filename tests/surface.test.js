@@ -62,3 +62,15 @@ test('a highlight in a (transparent) tile comes out as it does over the board an
   const blue = rgb(highlightOn('#1c7ed6', 'blackboard')).map((v, i) => 0.5 * v + 0.5 * rgb(LOOK.blackboard.fill)[i]);
   [42, 95, 130].forEach((v, i) => assert.ok(Math.abs(blue[i] - v) <= 1, `${blue}`));
 });
+
+test('a text box being written on the blackboard reads: its box is dark, not white', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+  const m = css.match(/body\.blackboard \.texteditor \{[^}]*background: rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/);
+  assert.ok(m, 'app.css gives the editor a background on the blackboard');
+  // the box over the board, as it shows
+  const [r, g, b, a] = m.slice(1).map(Number);
+  const fill = LOOK.blackboard.fill.match(/\w\w/g).map((h) => parseInt(h, 16));
+  const over = '#' + [r, g, b].map((v, k) => Math.round(v * a + fill[k] * (1 - a)).toString(16).padStart(2, '0')).join('');
+  for (const c of PEN_COLORS) assert.ok(contrast(inkOn(c, 'blackboard'), over) >= 3, `${c} on ${over}`);
+});
