@@ -144,6 +144,14 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   follow it (light on paper, dark on the blackboard: `applyTheme` in ui.js). Items keep the colours they were drawn in: `inkOn` shows a
   colour that would not read on the surface with its lightness turned over (black ink as
   white chalk, and back), on the board, in the toolbar's swatches and in files alike.
+  Highlighter is multiplied on paper and screened on the blackboard (so it shows on the dark
+  board), except over pictures, where it is multiplied on the blackboard too: a white page
+  takes no lightening, and the dark text on it stays dark. `highlightSplit` gives the
+  pictures under a stroke (as turned corners); the stroke is drawn twice, clipped to them
+  (multiply) and to a box with each cut out in turn (even-odd clips, intersected): in
+  `drawStroke` (tiles, a moved selection with its own pictures, the stroke being drawn),
+  in `itemSVG` (a clipPath, and a chain of clipPaths each clipped by the next) and in
+  `boardPDF` (`W n`, then `W* n` per picture, /HlM).
 - The boards panel shows a picture of each board (`Renderer.thumbnail`, fitted by
   `thumbFit` in boardlist.js) and finds boards by name and text (`findText`, `boardMatches`).
   The open board's picture is made a few seconds after its last change, when it is left, and
@@ -155,7 +163,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - .pdf is vector, written by hand in `pdf.js` (`boardPDF`, pure): the .svg's look, item by
   item. Strokes are the same `strokeRuns` paths (Q as C), round caps and joins, colours as
   `inkOn` shows them; highlighter through an ExtGState (/CA 0.5, /BM Multiply on paper,
-  Screen on the blackboard); the surface's fill under each page, no paper pattern (the .svg
+  Screen on the blackboard, Multiply over pictures there); the surface's fill under each page, no paper pattern (the .svg
   has none). Pictures are image XObjects, once each: a JPEG as it is (/DCTDecode, unless
   `jpegInfo` finds it turned by Exif, CMYK or arithmetic-coded), else its pixels (decoded in
   render.js's `picturePixels`, at most 4096 a side) as RGB with an /SMask. Text boxes (and

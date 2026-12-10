@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inkOn, contrast, LOOK, highlightOn } from '../src/surface.js';
+import { inkOn, contrast, LOOK, highlightOn, highlightSplit } from '../src/surface.js';
+import { makeStroke, makeImage, makeText } from '../src/board.js';
 import { PEN_COLORS, HIGHLIGHTER_COLORS } from '../src/editor.js';
 
 test('on paper, the pens show as they are', () => {
@@ -73,4 +74,25 @@ test('a text box being written on the blackboard reads: its box is dark, not whi
   const fill = LOOK.blackboard.fill.match(/\w\w/g).map((h) => parseInt(h, 16));
   const over = '#' + [r, g, b].map((v, k) => Math.round(v * a + fill[k] * (1 - a)).toString(16).padStart(2, '0')).join('');
   for (const c of PEN_COLORS) assert.ok(contrast(inkOn(c, 'blackboard'), over) >= 3, `${c} on ${over}`);
+});
+
+test('on the blackboard a highlighter is multiplied over the pictures under it, as on paper', () => {
+  const hl = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [0, 0, 0.5, 300, 0, 0.5] });
+  const page = makeImage({ x: 100, y: -50, w: 100, h: 100, asset: 'a'.repeat(64) });
+  const turned = makeImage({ x: 250, y: -10, w: 20, h: 10, asset: 'b'.repeat(64), rot: 90 });
+  const far = makeImage({ x: 1000, y: 1000, w: 10, h: 10, asset: 'c'.repeat(64) });
+  const text = makeText({ x: 0, y: 0, text: 'x', size: 20, color: '#ffffff', w: 10, h: 20 });
+  const split = highlightSplit(hl, [page, turned, far, text], 'blackboard');
+  assert.equal(split.quads.length, 2, 'only the pictures its box meets');
+  assert.deepEqual(split.quads[0], [100, -50, 200, -50, 200, 50, 100, 50]);
+  assert.deepEqual(split.quads[1].map((v) => Math.round(v)), [250, -10, 250, 10, 240, 10, 240, -10], 'as turned');
+  const [x0, y0, x1, y1] = split.box;
+  assert.ok(x0 < hl.bbox[0] && y0 < hl.bbox[1] && x1 > hl.bbox[2] && y1 > hl.bbox[3], 'the box holds the whole stroke');
+  // paper multiplies everywhere; ink is not blended; no picture under it: nothing to split
+  assert.equal(highlightSplit(hl, [page], 'paper'), null);
+  assert.equal(highlightSplit(makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: hl.pts }), [page], 'blackboard'), null);
+  assert.equal(highlightSplit(hl, [far, text], 'blackboard'), null);
+  // the stroke being drawn has no box yet: its points give it
+  const live = { tool: 'highlighter', color: '#ffd43b', size: 18, pts: [150, 0, 0.5, 160, 0, 0.5] };
+  assert.equal(highlightSplit(live, [page], 'blackboard').quads.length, 1);
 });

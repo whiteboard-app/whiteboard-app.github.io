@@ -11,7 +11,7 @@
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
 import { makeStroke, makeText, textRoom, makeImage, makeFrame, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME, MAX_Z } from './board.js';
 import { parseRich, toXML, esc, collectMacros } from './math.js';
-import { SURFACES, lookOf, inkOn } from './surface.js';
+import { SURFACES, lookOf, inkOn, highlightSplit } from './surface.js';
 
 export const FORMAT = 'whiteboard';
 export const VERSION = 2;
@@ -65,7 +65,7 @@ export const assetSVG = (id, url) => `<image id="asset-${xml(id)}" width="1" hei
  * which are in <defs>) by reference, its text with the board's `macros`. Everything from
  * the item is escaped. @returns {string[]}
  */
-export function itemSVG(it, surface, assets, macros) {
+export function itemSVG(it, surface, assets, macros, split = null) {
   const look = lookOf(surface);
   if (it.kind === 'frame') {
     // a slide: a thin outline, its name above it
@@ -81,11 +81,27 @@ export function itemSVG(it, surface, assets, macros) {
     return [`<foreignObject x="${num(it.x)}" y="${num(it.y)}"${turn} width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface), macros)}</foreignObject>`];
   }
   const hl = it.tool === 'highlighter';
-  const attrs = `fill="none" stroke="${xml(hl ? it.color : inkOn(it.color, surface))}" stroke-linecap="round" stroke-linejoin="round"` +
-    (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:${look.blend}"` : '');
   const runs = strokeRuns(it.tool, it.size, it.pts);
-  if (runs.length === 1) return [`<path ${attrs} stroke-width="${runs[0].w}" d="${runs[0].d}"/>`];
-  return [`<g ${attrs}>${runs.map((r) => `<path stroke-width="${r.w}" d="${r.d}"/>`).join('')}</g>`];
+  const stroke = (blend, extra = '') => {
+    const attrs = `fill="none" stroke="${xml(hl ? it.color : inkOn(it.color, surface))}" stroke-linecap="round" stroke-linejoin="round"` +
+      (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:${blend}"` : '') + extra;
+    if (runs.length === 1) return `<path ${attrs} stroke-width="${runs[0].w}" d="${runs[0].d}"/>`;
+    return `<g ${attrs}>${runs.map((r) => `<path stroke-width="${r.w}" d="${r.d}"/>`).join('')}</g>`;
+  };
+  if (!hl || !split) return [stroke(look.blend)];
+  // over the pictures under it multiplied, as on paper; elsewhere as the surface has it, cut
+  // out of each picture in turn (a clip path's own clip-path: the two are intersected)
+  const id = `hl-${xml(it.id)}`;
+  const quad = (q) => `M${q.map((v, i) => num(v) + (i % 2 ? ' ' : ',')).join('').trim()}Z`;
+  const [x0, y0, x1, y1] = split.box;
+  const box = `M${num(x0)},${num(y0)} ${num(x1)},${num(y0)} ${num(x1)},${num(y1)} ${num(x0)},${num(y1)}Z`;
+  const out = [`<clipPath id="${id}-in"><path d="${split.quads.map(quad).join('')}"/></clipPath>`];
+  split.quads.forEach((q, k) => {
+    const next = k + 1 < split.quads.length ? ` clip-path="url(#${id}-out${k + 1})"` : '';
+    out.push(`<clipPath id="${id}-out${k}"${next}><path clip-rule="evenodd" d="${box}${quad(q)}"/></clipPath>`);
+  });
+  out.push(stroke('multiply', ` clip-path="url(#${id}-in)"`), stroke(look.blend, ` clip-path="url(#${id}-out0)"`));
+  return out;
 }
 
 /**
@@ -119,7 +135,7 @@ export function toSVG(items, { name = 'Whiteboard', background = 'none', surface
     out.push('</defs>');
   }
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
-  for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros));
+  for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, items, surface)));
   out.push('</svg>', '');
   return out.join('\n');
 }

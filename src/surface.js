@@ -8,6 +8,8 @@
 //
 // Pure, tested headless.
 
+import { turnedCorners } from './board.js';
+
 export const SURFACES = ['paper', 'blackboard'];
 
 /**
@@ -109,4 +111,39 @@ export function highlightOn(color, surface) {
   const look = lookOf(surface);
   const f = rgbOf(look.fill);
   return hexOf(rgbOf(color).map((c, i) => (look.blend === 'screen' ? c + f[i] - (c * f[i]) / 255 : (c * f[i]) / 255)));
+}
+
+/**
+ * How highlighter stroke `s` is blended where pictures are under it. On the blackboard a
+ * highlighter is screened (it lightens, so it shows on the dark board), but over a picture it
+ * is multiplied, as on paper: a white page (an imported PDF's) takes no lightening, and the
+ * dark text on it stays dark. The pictures among `items` that its box meets, each as its
+ * corners (turned), and a `box` around the stroke to cut the rest from; null where it is
+ * blended one way only (on paper, or with no picture under it). Pictures above the stroke
+ * count too: they cover it anyway.
+ * @returns {{quads: number[][], box: [number, number, number, number]} | null}
+ */
+export function highlightSplit(s, items, surface) {
+  if (s?.tool !== 'highlighter' || lookOf(surface).blend !== 'screen') return null;
+  const b = s.bbox ?? boxOfPoints(s.pts ?? []);
+  if (!b) return null;
+  const quads = [];
+  for (const it of items) {
+    if (it.kind === 'image' && it.bbox[0] <= b[2] && b[0] <= it.bbox[2] && it.bbox[1] <= b[3] && b[1] <= it.bbox[3]) {
+      quads.push(turnedCorners(it.x, it.y, it.w, it.h, it.rot || 0));
+    }
+  }
+  if (!quads.length) return null;
+  const m = 1 + (s.size ?? 0);
+  return { quads, box: [b[0] - m, b[1] - m, b[2] + m, b[3] + m] };
+}
+
+function boxOfPoints(pts) {
+  if (pts.length < 3) return null;
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i + 2 < pts.length; i += 3) {
+    b[0] = Math.min(b[0], pts[i]); b[1] = Math.min(b[1], pts[i + 1]);
+    b[2] = Math.max(b[2], pts[i]); b[3] = Math.max(b[3], pts[i + 1]);
+  }
+  return b;
 }

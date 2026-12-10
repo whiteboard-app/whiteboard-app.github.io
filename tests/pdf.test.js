@@ -82,6 +82,24 @@ test('highlighter: half seen through, multiplied on paper, screened on the black
   assert.doesNotMatch(pages[0].dict, /ExtGState/);
 });
 
+test('on the blackboard, a highlighter over a picture is multiplied there, screened elsewhere', async () => {
+  const img = await pdfImage({ width: 1, height: 1, rgba: Uint8Array.from([255, 255, 255, 255]) });
+  const asset = 'a'.repeat(64);
+  const page = makeImage({ x: 0, y: 0, w: 100, h: 100, asset, z: 1 });
+  const hl = stroke({ tool: 'highlighter', color: '#ffd400', size: 16, pts: [50, 50, 0.5, 150, 50, 0.5], z: 2 });
+  const { objects, pages, ref } = await parse(await boardPDF({ items: [page, hl], surface: 'blackboard', images: new Map([[asset, img]]) }));
+  const res = /\/ExtGState << ([^>]*) >>/.exec(pages[0].dict)[1];
+  assert.equal(objects.get(ref(res, 'Hl')).dict, '<< /Type /ExtGState /CA 0.5 /BM /Screen >>');
+  assert.equal(objects.get(ref(res, 'HlM')).dict, '<< /Type /ExtGState /CA 0.5 /BM /Multiply >>');
+  const c = pages[0].content;
+  // clipped to the picture, multiplied; then the picture cut out of a box around it (even-odd), screened
+  assert.match(c, /q 0 0 m 100 0 l 100 100 l 0 100 l h W n \/HlM gs 1 0\.831 0 RG\n[^\n]* S\nQ/);
+  assert.match(c, /q -?[\d.]+ -?[\d.]+ [\d.]+ [\d.]+ re 0 0 m 100 0 l 100 100 l 0 100 l h W\* n \/Hl gs 1 0\.831 0 RG\n[^\n]* S\nQ/);
+  // on paper it is multiplied everywhere: no split
+  const paper = await parse(await boardPDF({ items: [page, hl], images: new Map([[asset, img]]) }));
+  assert.doesNotMatch(paper.pages[0].content, /W n|HlM/);
+});
+
 test('a picture used twice is in the file once; turned through the matrix; see-through by a soft mask', async () => {
   const rgba = Uint8Array.from([255, 0, 0, 255, 0, 255, 0, 128]);
   const img = await pdfImage({ width: 2, height: 1, rgba });

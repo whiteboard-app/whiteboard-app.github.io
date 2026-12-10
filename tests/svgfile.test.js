@@ -211,3 +211,22 @@ test('hostile files are read in linear time', () => {
   // the board data is the first whiteboard <metadata>; others are passed over
   assert.equal(fromSVG(`<svg><metadata id="other"/>${meta.replace('"items":[]', '"items":[],"name":"B"')}</svg>`).name, 'B');
 });
+
+test('on the blackboard, a highlighter over a picture is drawn twice: multiplied over it, screened elsewhere', () => {
+  const page = makeImage({ x: 0, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: 1 });
+  const hl = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [50, 50, 0.5, 150, 50, 0.5], z: 2 });
+  const svg = toSVG([page, hl], { surface: 'blackboard' });
+  const id = `hl-${hl.id}`;
+  assert.ok(svg.includes(`<clipPath id="${id}-in"><path d="M0,0 100,0 100,100 0,100Z"/></clipPath>`));
+  assert.match(svg, new RegExp(`<clipPath id="${id}-out0"><path clip-rule="evenodd" d="M[^"]+ZM0,0 100,0 100,100 0,100Z"/></clipPath>`));
+  assert.match(svg, new RegExp(`style="mix-blend-mode:multiply" clip-path="url\\(#${id}-in\\)"`));
+  assert.match(svg, new RegExp(`style="mix-blend-mode:screen" clip-path="url\\(#${id}-out0\\)"`));
+  // two pictures: the clips that cut them out are chained (intersected)
+  const two = toSVG([page, makeImage({ x: 120, y: 0, w: 50, h: 100, asset: 'b'.repeat(64), z: 1 }), hl], { surface: 'blackboard' });
+  assert.ok(two.includes(`<clipPath id="${id}-out0" clip-path="url(#${id}-out1)">`));
+  // on paper, or on the blackboard with no picture under it: one path, as before
+  assert.doesNotMatch(toSVG([page, hl], { surface: 'paper' }), /clipPath/);
+  assert.doesNotMatch(toSVG([hl], { surface: 'blackboard' }), /clipPath/);
+  // its data is unchanged: the stroke is read back
+  assert.ok(fromSVG(svg, { keep: true }).items.some((it) => it.tool === 'highlighter' && it.id === hl.id));
+});
