@@ -26,9 +26,11 @@ export const PLAYER = String.raw`(function () {
   var bar = document.getElementById('bar'), count = document.getElementById('count');
   var prev = document.getElementById('prev'), next = document.getElementById('next'), full = document.getElementById('full');
   var root = document.documentElement;
+  // #k is slide k; past the end, the last; anything else, the first
   function fromHash() {
-    var k = parseInt(location.hash.slice(1), 10);
-    return k >= 1 && k <= n ? k - 1 : 0;
+    var s = location.hash.slice(1);
+    var k = /^[0-9]+$/.test(s) ? Number(s) : 1;
+    return Math.max(1, Math.min(n, k)) - 1;
   }
   function go(k, fromAddress) {
     k = Math.max(0, Math.min(n - 1, k));
@@ -39,7 +41,8 @@ export const PLAYER = String.raw`(function () {
     count.textContent = (k + 1) + ' / ' + n;
     prev.disabled = k <= 0;
     next.disabled = k >= n - 1;
-    if (!fromAddress && location.hash !== '#' + (k + 1)) {
+    // the address says the slide shown (opened without a hash: left without one)
+    if ((!fromAddress || location.hash) && location.hash !== '#' + (k + 1)) {
       try { history.replaceState(null, '', '#' + (k + 1)); } catch (e) { location.replace('#' + (k + 1)); }
     }
   }

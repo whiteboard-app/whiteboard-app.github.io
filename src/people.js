@@ -59,19 +59,62 @@ export function defaultColor(peer, taken = []) {
   return PALETTE[at].color;
 }
 
+const SETTLE_MS = 3000; // after a hello, how long this browser gives way to those already here
+const SAME_MS = 1000; // others who come this soon after it came with it
+const MOST_MOVES = 3; // colour changes at most, each time it comes
+
 /**
- * This browser's colour: the one chosen, or else a default not taken by those with a smaller
- * peer id (they do not move for this one: so everyone settles, whoever comes when).
- * @param {string} peer
- * @param {unknown} chosen
- * @param {Iterable<[string, {color?: string | null}]>} others
+ * This browser's colour: the one chosen, or else a default that stays. It is picked once, not
+ * taken by anyone here; then only while it has just come (a hello, SETTLE_MS) does it give way:
+ * to those here before it, and to anyone with a smaller id who came at the same moment. Those
+ * who come later give way to it, so no one already here changes colour when someone comes or
+ * goes; and a peer that keeps changing colour moves it a few times at most.
  */
-export function ownColor(peer, chosen, others) {
-  const c = readColor(chosen);
-  if (c) return c;
-  const taken = [];
-  for (const [id, p] of others) if (id < peer && p?.color) taken.push(p.color);
-  return defaultColor(peer, taken);
+export class OwnColor {
+  /** @param {string} peer */
+  constructor(peer) {
+    this.peer = peer;
+    /** @type {string | null} */
+    this.color = null;
+    this.since = -Infinity; // when the last hello went out
+    this.until = -Infinity;
+    this.moves = 0;
+    /** @type {Map<string, number>} when each peer was first heard of, since that hello */
+    this.met = new Map();
+  }
+
+  /** A hello goes out (coming, or again after the relay was lost): give way for a little while. */
+  hello(now) {
+    this.since = now;
+    this.until = now + SETTLE_MS;
+    this.moves = 0;
+    this.met.clear();
+  }
+
+  /** "auto" chosen again: pick anew, a colour no one here has. */
+  reset() { this.color = null; }
+
+  /**
+   * @param {unknown} chosen
+   * @param {Iterable<[string, {color?: string | null, fresh?: boolean}]>} others
+   * @param {number} now
+   */
+  get(chosen, others, now) {
+    const c = readColor(chosen);
+    if (c) return c;
+    const all = [...others];
+    const used = all.map(([, p]) => p?.color).filter(Boolean);
+    if (this.color === null) { this.color = defaultColor(this.peer, used); return this.color; }
+    if (now >= this.until || this.moves >= MOST_MOVES) return this.color;
+    for (const [id] of all) if (!this.met.has(id)) this.met.set(id, now);
+    const giveWay = ([id, p]) => p?.color === this.color &&
+      (!p.fresh || (id < this.peer && this.met.get(id) - this.since <= SAME_MS));
+    if (all.some(giveWay)) {
+      const next = defaultColor(this.peer, used);
+      if (next !== this.color) { this.color = next; this.moves++; }
+    }
+    return this.color;
+  }
 }
 
 /** The text that reads on a colour: white, or near black on a light one. */

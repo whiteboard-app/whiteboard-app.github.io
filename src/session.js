@@ -35,6 +35,7 @@ const STALE_MS = 120000; // pieces of a frame that never completes are dropped a
 const MAX_PENDING = 16; // frames coming in pieces at a time; more wait for these to finish
 const RETRY_MS = 30000; // a picture that has not come is asked for again after this
 const ANSWER_MS = 2000; // a peer's hello is answered at most once in this time
+const MAX_KNOWN = 1000; // peers whose right to edit is remembered
 const te = new TextEncoder(), td = new TextDecoder();
 
 const concat = (...parts) => {
@@ -54,8 +55,9 @@ const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /**
  * @typedef {{send(bytes: Uint8Array): void, onmessage: ((bytes: Uint8Array) => void) | null}} Transport
- * @typedef {{name: string, color: string | null, view: boolean, seen: number}} Peer
- * (`color` checked, or null when they sent none; `view`: they may only look, as far as is known)
+ * @typedef {{name: string, color: string | null, view: boolean, fresh: boolean, seen: number}} Peer
+ * (`color` checked, or null when they sent none; `view`: they may only look, as far as is known;
+ * `fresh`: the first word heard from them was a hello: they came after this browser, or with it)
  */
 
 export class Session {
@@ -87,6 +89,13 @@ export class Session {
     this.wanted = new Map();
     /** @type {Map<string, number>} when a peer's hello was last answered */
     this.answered = new Map();
+    /**
+     * @type {Map<string, 'edit' | 'view'>} who may edit, as far as is known: 'edit' once a
+     * signed frame of theirs is verified (and then for good: an unsigned hello in their name
+     * cannot take it away), 'view' from an unsigned hello or state. Kept when they go quiet,
+     * so that a viewer heard of again is still one.
+     */
+    this.known = new Map();
     this.later = new Map(); // answers put off (timers)
     this.out = Promise.resolve();
     this.in = Promise.resolve();
@@ -210,6 +219,17 @@ export class Session {
 
   // ---- receiving -----------------------------------------------------------------
 
+  /** Remember who may edit; when there are too many, forget a viewer first (editors are few: they sign). */
+  #know(id, what) {
+    if (this.known.get(id) === what) return;
+    if (!this.known.has(id) && this.known.size >= MAX_KNOWN) {
+      let drop = this.known.keys().next().value;
+      for (const [k, v] of this.known) if (v === 'view') { drop = k; break; }
+      this.known.delete(drop);
+    }
+    this.known.set(id, what);
+  }
+
   /** Drop the pieces of frames that have not grown for a while. */
   #sweep() {
     const t = this.now();
@@ -268,10 +288,14 @@ export class Session {
     const name = typeof msg.name === 'string' ? msg.name.slice(0, 60) : had?.name ?? '';
     const color = 'color' in msg ? readColor(msg.color) : had?.color ?? null;
     // a hello or a state not signed, on a board with a public key: from a view link
-    const view = msg.t === 'hello' || msg.t === 'state' ? !trusted : had?.view ?? false;
+    if (this.o.verifier) {
+      if (trusted) this.#know(from, 'edit');
+      else if ((msg.t === 'hello' || msg.t === 'state') && this.known.get(from) !== 'edit') this.#know(from, 'view');
+    }
+    const view = this.known.get(from) === 'view';
     if (msg.t !== 'bye') {
       const known = !!had;
-      this.peers.set(from, { name, color, view, seen: this.now() });
+      this.peers.set(from, { name, color, view, fresh: had ? had.fresh : msg.t === 'hello', seen: this.now() });
       if (!known || msg.t === 'hello') this.o.onPeers?.(this.peers);
       if (!known) this.#askAgain(0); // it may have the pictures no one else had
     }
@@ -291,6 +315,8 @@ export class Session {
         else this.o.onPeers?.(this.peers); // a new name
         break;
       case 'bye':
+        // (a bye is not signed: who may edit stays known)
+        if (this.known.get(from) === 'view') this.known.delete(from);
         if (this.peers.delete(from)) this.o.onPeers?.(this.peers);
         this.o.onAwareness?.(from, null);
         break;
