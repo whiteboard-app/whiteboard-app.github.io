@@ -22,7 +22,7 @@ no installation, no account; your boards stay in your browser.
   held, the pen (or highlighter) draws a straight line from where it started, in 15° steps.
   A shape is a stroke like any other.
 - **Erase** (`E`) whole strokes by brushing over them, or — *partial* — only the parts the
-  eraser passes over; three sizes. The eraser leaves text and pictures alone.
+  eraser passes over; three sizes. The eraser leaves text, pictures and frames alone.
 - **Write** (`T`): click to start a text box, click a text box to change it (or double-click
   it with the lasso), drag it to move it (a picture too). Maths goes between `$…$` (in the line) or `$$…$$` (on its own), in LaTeX:
   `$\frac{a}{b}$`, `$x_i^2$`, `$\sqrt[3]{x}$`, `$\sum_{k=1}^n$`, `$\int_0^\infty$`, Greek,
@@ -44,10 +44,10 @@ no installation, no account; your boards stay in your browser.
 - **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
-  taken; text and pictures by their middle), then drag inside the dashed box to move them, or
-  its corner handle to resize them, or the round handle above it to turn them (it stops at
-  quarter turns; with `Shift`, in 15° steps). A text box or a picture needs no lasso: drag
-  it, and it stays selected for its handles. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
+  taken; text and pictures by their middle; frames only whole), then drag inside the dashed
+  box to move them, or its corner handle to resize them, or the round handle above it to
+  turn them (it stops at quarter turns; with `Shift`, in 15° steps). A text box or a
+  picture needs no lasso: drag it, and it stays selected for its handles. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
   copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
   everything. A colour picked while strokes or text are selected recolours them; the arrows
   that replace the widths move the selection to the front or back, or one step forward or
@@ -60,6 +60,18 @@ no installation, no account; your boards stay in your browser.
   red): what moves may end up over what is above, as you leave it. A drag that starts
   sideways does the same right of an upright line. What the line goes through stays where it
   is. Letting go is one step, undone with `Ctrl+Z`.
+- **Slides** (`F`, the frame tool): drag a rectangle to make a frame, a slide, named
+  *Slide 1*, *Slide 2*… above its corner. Click its name (with the frame tool or the lasso)
+  to rename it; drag its name to move the slide with everything wholly on it, in one step;
+  its corner handle resizes the frame alone. Frames are drawn under everything, as thin
+  outlines, and stay upright when what is around them is turned. The eraser leaves them
+  alone, and the lasso takes one only when it goes all round it. *slides* (bottom right)
+  lists them in order: click one to go there, ↑ ↓ to move it in the order. *present* shows
+  them one by one, full screen, each as big as it fits: `→`, `Space` or `PageDown` for the
+  next, `←` or `PageUp` back, `Home` and `End`, or the ‹ › buttons; `Esc` or *end* stops.
+  The pen, highlighter, eraser and laser still work while presenting, so you can write on
+  the slides. On a shared board, *present: others follow my view* first, and the others
+  follow you from slide to slide.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.
   `Ctrl+=` / `Ctrl+−` zoom, `Ctrl+0` is 100 %, `Shift+1` (*fit*) shows the whole board, or

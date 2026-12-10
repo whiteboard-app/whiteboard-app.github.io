@@ -100,6 +100,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   level or upright line at the press, `Board.beyond` gives what lies wholly past it (by the
   box, as turned; what the line crosses stays), those are hidden from the tiles and drawn live
   (only what is in sight, through the index), and letting go is one `commit` of translations.
+- Frames are slides (`frames.js`): `{x, y, w, h, name, order}` items, upright (`transformItem`
+  moves a frame's middle and scales it, never turns it), checked by `readItem` like any item.
+  They are drawn first (`drawOrder`); on the screen not in the tiles but every frame between
+  the paper and the tiles (`Board.frames()`), lines and names a fixed size on the screen; in
+  the .svg as outlines with `<text>` names. The slides are `slides(items)`: by `order`, then
+  z, then id; moving one is `reorder` (all numbered again) as one commit. A frame's name is
+  hit with `labelAt` (an estimated width); dragged, it moves the frame and what lies wholly
+  in it (`contents`). The lasso takes a frame only wholly inside it. Presenting (ui.js) fits
+  `slideCamera` between the controls, full screen; following needs nothing more.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
@@ -178,6 +187,8 @@ merge a pull request. Merging deploys the site.
    (signed changes).
 4. **Shapes (done):** hold to straighten a stroke into a line, arrow, rectangle, ellipse or
    triangle; Shift for straight lines.
+5. **Frames as slides (done):** frames named and ordered, moved with what is on them,
+   presented full screen one by one (and followed, when shared).
 5. **Touch (done):** two fingers pan and pinch, a two- or three-finger tap undoes or redoes,
    and a pen turns fingers into panning (palm rejection).
 6. **Insert space (done):** drag from a line to push what is beyond it away, or back to close

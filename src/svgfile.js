@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
+import { makeStroke, makeText, textRoom, makeImage, makeFrame, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME } from './board.js';
 import { parseRich, toXML, esc, collectMacros } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
@@ -24,6 +24,9 @@ export const TEXT_LINE_HEIGHT = 1.3;
 /** How text boxes' maths is laid out: the same on the board (render.js), in files and in app.css. */
 export const TEXT_CSS = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}.wb-def{color:#868e96;font-size:0.7em}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+/** A frame's name in a file: this size (in the board's units), this far above it. */
+export const FRAME_LABEL = 14;
+export const FRAME_LABEL_GAP = 5;
 
 const MAX_ITEMS = 200000;
 const MAX_POINTS = 3 * 100000;
@@ -83,6 +86,12 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
   }
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
   for (const it of drawOrder(items)) {
+    if (it.kind === 'frame') {
+      // a slide: a thin outline, its name above it
+      out.push(`<rect x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w)}" height="${num(it.h)}" rx="${num(Math.min(8, it.w / 4, it.h / 4))}" fill="none" stroke="${look.frame}" stroke-width="1.5"/>`);
+      if (it.name) out.push(`<text x="${num(it.x)}" y="${num(it.y - FRAME_LABEL_GAP)}" font-family="${xml(TEXT_FONT)}" font-size="${FRAME_LABEL}" fill="${look.label}">${xml(it.name)}</text>`);
+      continue;
+    }
     if (it.kind === 'image') {
       if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)})${it.rot ? ` rotate(${num(it.rot)})` : ''} scale(${num(it.w)} ${num(it.h)})"/>`);
       continue;
@@ -122,6 +131,12 @@ export function readItem(raw, z) {
     if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0) || !(h > 0) || !finite(rot)) return null;
     if (typeof asset !== 'string' || !ASSET.test(asset)) return null;
     return makeImage({ x, y, w, h, asset, rot, z });
+  }
+  if (kind === 'frame') {
+    const { x, y, w, h, name, order = 0 } = raw;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0 && w <= MAX_FRAME_SIZE) || !(h > 0 && h <= MAX_FRAME_SIZE)) return null;
+    if (typeof name !== 'string' || name.length > MAX_FRAME_NAME || !finite(order, 1e12)) return null;
+    return makeFrame({ x, y, w, h, name, order, z });
   }
   if (kind !== 'stroke') return null;
   const { tool, color, size, pts } = raw;

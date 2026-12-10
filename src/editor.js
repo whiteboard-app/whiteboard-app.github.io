@@ -2,20 +2,21 @@
 //
 // It is told about the pointer in screen (CSS pixel) coordinates and turns that into strokes,
 // erasing, lasso selections, moves, resizes and turns, text boxes to edit, space put in or
-// taken out, the laser pointer and panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
+// taken out, frames (slides) drawn, moved by their name and renamed, the laser pointer and panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
 // textlayer.js draw what `live()` describes, and they all listen to it.
 //
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
+import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
 export const SIZES = { pen: [1.2, 2.5, 5], highlighter: [10, 18, 32], text: [16, 24, 40], eraser: [6, 12, 24] };
-export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'text', 'space', 'laser', 'pan'];
+export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'text', 'space', 'frame', 'laser', 'pan'];
 
 const MIN_STEP_PX = 0.75; // closer points than this (on screen) are not kept
 const STREAMLINE = 0.55; // how far a new point moves the stroke toward the pointer
@@ -77,8 +78,9 @@ export class Editor {
   }
 
   /**
-   * Listen for 'view', 'live', 'tool', 'style', 'selection', 'history', 'hidden' (data: a box)
-   * and 'edit' (data: {item} or {x, y}: a text box to edit, or to start there).
+   * Listen for 'view', 'live', 'tool', 'style', 'selection', 'history', 'hidden' (data: a box),
+   * 'edit' (data: {item} or {x, y}: a text box to edit, or to start there) and 'rename'
+   * (data: {item}: a frame whose name was clicked).
    */
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(kind, data) { for (const fn of this.listeners) fn(kind, data); }
@@ -116,7 +118,11 @@ export class Editor {
   setTool(tool) {
     if (!TOOL_NAMES.includes(tool) || tool === this.tool) return;
     this.tool = tool;
-    if (tool !== 'lasso') this.clearSelection();
+    // the frame tool keeps selected frames, for their handle
+    if (tool === 'frame') {
+      const frames = [...this.selection].filter((id) => this.board.get(id)?.kind === 'frame');
+      if (frames.length !== this.selection.size) this.setSelection(frames);
+    } else if (tool !== 'lasso') this.clearSelection();
     this.emit('tool');
     this.emit('live');
   }
@@ -177,10 +183,11 @@ export class Editor {
         this.gesture = { kind: 'rotate', box, centre: c, from: Math.atan2(wy - c[1], wx - c[0]), rot: 0 };
         this.#setHidden(new Set(this.selection));
       } else if (handle === 'scale') {
-        // the handle: scale about the opposite corner
-        this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1, ...this.#scaleLimits() };
-        this.#setHidden(new Set(this.selection));
-      } else if (box && contains(inflate(box, pad), wx, wy)) {
+        this.#startScale(box, wx, wy);
+      } else if (this.frameLabelAt(e.x, e.y)) {
+        this.#pressLabel(this.frameLabelAt(e.x, e.y), e, wx, wy);
+      } else if (box && !this.framesOnly() && contains(inflate(box, pad), wx, wy)) {
+        // (selected frames alone are moved by their name: inside them, the lasso takes what is on them)
         this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
         this.#setHidden(new Set(this.selection));
       } else {
@@ -207,6 +214,14 @@ export class Editor {
     } else if (tool === 'space') {
       // which way is not known yet: the first few pixels of the drag tell (pointerMove)
       this.gesture = { kind: 'space', start: [wx, wy], at: [e.x, e.y], axis: null, d: 0, ids: null };
+    } else if (tool === 'frame') {
+      const label = this.frameLabelAt(e.x, e.y);
+      if (this.handleAt(e.x, e.y) === 'scale') this.#startScale(this.selectionBox(), wx, wy);
+      else if (label) this.#pressLabel(label, e, wx, wy);
+      else {
+        this.clearSelection();
+        this.gesture = { kind: 'frame', start: [wx, wy], end: [wx, wy] };
+      }
     } else if (tool === 'laser') {
       this.gesture = { kind: 'laser', trail: { pts: [wx, wy], end: null } };
       this.lasers.push(this.gesture.trail);
@@ -237,6 +252,19 @@ export class Editor {
         this.#setHidden(new Set(this.selection));
         this.emit('selection');
         break;
+      case 'label': {
+        if (Math.hypot(e.x - g.at[0], e.y - g.at[1]) < DRAG_PX) return;
+        // a drag: the frame moves with everything wholly inside it, and stays selected
+        const f = this.board.get(g.frame.id);
+        if (!f) { this.gesture = null; break; }
+        this.selection = new Set([f.id, ...contents(f, this.board.query(f.bbox)).map((it) => it.id)]);
+        this.gesture = { kind: 'move', start: g.start, dx: wx - g.start[0], dy: wy - g.start[1], after: [f.id] };
+        this.#setHidden(new Set(this.selection));
+        this.emit('selection');
+        break;
+      }
+      case 'frame': g.end = [wx, wy]; break;
+      case 'resize': g.end = [wx, wy]; break;
       case 'move': g.dx = wx - g.start[0]; g.dy = wy - g.start[1]; break;
       case 'space': this.#space(g, e, wx, wy); break;
       case 'scale': {
@@ -273,6 +301,33 @@ export class Editor {
       this.emit('edit', item ? { item } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
       return;
     }
+    if (g.kind === 'label') {
+      // a click on a frame's name: it is selected, and renamed
+      const f = this.board.get(g.frame.id);
+      if (!e || !f) return;
+      this.setSelection([f.id]);
+      this.emit('rename', { item: f });
+      return;
+    }
+    if (g.kind === 'frame') {
+      const r = this.#frameRect(g);
+      if (r) {
+        const f = makeFrame({ ...r, name: defaultName(this.board.items.values()), order: nextOrder(this.board.items.values()), z: this.board.nextZ() });
+        this.board.commit([], [f]);
+        this.setSelection([f.id]);
+      }
+      this.emit('live');
+      return;
+    }
+    if (g.kind === 'resize') {
+      this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
+      const now = this.board.get(g.frame.id);
+      const r = this.#resized(g);
+      if (now && (r.w !== now.w || r.h !== now.h)) this.board.commit([now], [makeFrame({ ...now, w: r.w, h: r.h })]);
+      this.emit('selection');
+      this.emit('live');
+      return;
+    }
     if (g.kind === 'draw') {
       if (e) this.#addPoint(g, e, false, true);
       const pts = g.shape ?? g.pts;
@@ -285,6 +340,7 @@ export class Editor {
       this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
       if (f !== 1 || tx || ty || rot) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty, rot)));
       if (g.only) this.selection = new Set();
+      if (g.after) this.selection = new Set(g.after.filter((id) => this.board.has(id)));
       this.emit('selection');
     } else if (g.kind === 'space') {
       this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
@@ -313,7 +369,7 @@ export class Editor {
     this.gesture = null;
     if (g.kind === 'erase') this.board.takeBack(g.group);
     else if (g.kind === 'laser') this.lasers = this.lasers.filter((t) => t !== g.trail);
-    if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate' || g.kind === 'space') this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
+    if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate' || g.kind === 'space' || g.kind === 'resize') this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
     const before = (this.selectedBefore ?? []).filter((id) => this.board.has(id));
     if (before.length !== this.selection.size || before.some((id) => !this.selection.has(id))) this.selection = new Set(before);
     this.emit('selection');
@@ -339,6 +395,58 @@ export class Editor {
       this.#setHidden(new Set([...this.hidden, ...g.ids]));
     }
     g.d = g.axis === 'x' ? wx - g.start[0] : wy - g.start[1];
+  }
+
+  // ---- frames -------------------------------------------------------------------
+
+  /** The frame whose name is at screen point (x, y), if any. */
+  frameLabelAt(x, y) {
+    const [wx, wy] = cam.toWorld(this.camera, x, y);
+    return labelAt(this.board.frames(), wx, wy, this.camera.zoom);
+  }
+
+  /** A press on a frame's name: a click renames it, a drag moves it (pointerMove). */
+  #pressLabel(frame, e, wx, wy) {
+    this.gesture = { kind: 'label', frame, at: [e.x, e.y], start: [wx, wy] };
+  }
+
+  /** The selection's resize handle: one frame is resized alone, anything else scaled. */
+  #startScale(box, wx, wy) {
+    const sel = this.#selected();
+    if (sel.length === 1 && sel[0].kind === 'frame') this.gesture = { kind: 'resize', frame: sel[0], start: [wx, wy], end: [wx, wy] };
+    // scale about the opposite corner
+    else this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1, ...this.#scaleLimits() };
+    this.#setHidden(new Set(this.selection));
+  }
+
+  /** The frame being drawn, {x, y, w, h}, or null while it is too small to be one. */
+  #frameRect(g) {
+    const [x0, y0] = g.start, [x1, y1] = g.end;
+    const min = MIN_FRAME_PX / this.camera.zoom;
+    const w = Math.min(MAX_FRAME_SIZE, r2(Math.abs(x1 - x0))), h = Math.min(MAX_FRAME_SIZE, r2(Math.abs(y1 - y0)));
+    if (w < min || h < min) return null;
+    return { x: r2(Math.min(x0, x1)), y: r2(Math.min(y0, y1)), w, h };
+  }
+
+  /** The frame being resized by its handle, as it would be now: its top-left corner stays. */
+  #resized(g) {
+    const f = g.frame, min = MIN_FRAME_PX / this.camera.zoom;
+    const w = clamp(r2(f.w + g.end[0] - g.start[0]), Math.min(min, f.w), MAX_FRAME_SIZE);
+    const h = clamp(r2(f.h + g.end[1] - g.start[1]), Math.min(min, f.h), MAX_FRAME_SIZE);
+    return makeFrame({ ...f, w, h });
+  }
+
+  /** Give frame `id` a new name (a click on its name asked for it). */
+  renameFrame(id, name) {
+    const f = this.board.get(id);
+    name = cleanName(name);
+    if (f?.kind === 'frame' && name !== f.name) this.board.commit([f], [makeFrame({ ...f, name })]);
+  }
+
+  /** Move slide `id` to place `to` among the slides (frames.js), in one step. */
+  moveSlide(id, to) {
+    const changed = reorder(this.board.items.values(), id, to);
+    if (changed.length) this.board.commit(changed.map((f) => f.id), changed);
   }
 
   // ---- shapes -------------------------------------------------------------------
@@ -438,14 +546,30 @@ export class Editor {
     return [f, r2(g.anchor[0] * (1 - f)), r2(g.anchor[1] * (1 - f)), 0];
   }
 
+  /**
+   * Which of the selection's handles are shown: with the lasso both (but no turning for frames
+   * alone: they stay upright); with the frame tool, the resize handle of selected frames.
+   */
+  #handles() {
+    if (!this.selection.size || (this.tool !== 'lasso' && this.tool !== 'frame')) return { scale: false, turn: false };
+    const frames = this.framesOnly();
+    return this.tool === 'lasso' ? { scale: true, turn: !frames } : { scale: frames, turn: false };
+  }
+
+  /** Whether what is selected is frames and nothing else. */
+  framesOnly() {
+    return this.selection.size > 0 && this.#selected().every((it) => it.kind === 'frame');
+  }
+
   /** The selection's handle under screen point (x, y), if any: 'turn' or 'scale'. */
   handleAt(x, y) {
-    const box = this.tool === 'lasso' ? this.selectionBox() : null;
+    const shown = this.#handles();
+    const box = shown.scale ? this.selectionBox() : null;
     if (!box) return null;
     const [wx, wy] = cam.toWorld(this.camera, x, y);
     const z = this.camera.zoom, h = HANDLE_PX / z, pad = SELECTION_PAD_PX / z;
     const [tx, ty] = this.#turnHandle(box);
-    if (Math.hypot(wx - tx, wy - ty) <= h * 1.2) return 'turn';
+    if (shown.turn && Math.hypot(wx - tx, wy - ty) <= h * 1.2) return 'turn';
     if (Math.abs(wx - (box[2] + pad)) <= h && Math.abs(wy - (box[3] + pad)) <= h) return 'scale';
     return null;
   }
@@ -529,11 +653,16 @@ export class Editor {
     const g = this.gesture;
     const z = this.camera.zoom;
     const out = {
-      stroke: null, lasso: null, space: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
+      stroke: null, lasso: null, space: null, frame: null, moving: null, selection: null, handle: null, turnHandle: null, turning: null, eraser: null,
       lasers: this.lasers, panning: g?.kind === 'pan',
     };
     if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.shape ?? g.pts };
     if (g?.kind === 'lasso') out.lasso = g.pts;
+    if (g?.kind === 'frame') {
+      // the frame being drawn, as a box from corner to corner (null while it is a click)
+      const r = this.#frameRect(g);
+      if (r) out.frame = { box: [r.x, r.y, r.x + r.w, r.y + r.h], name: defaultName(this.board.items.values()) };
+    }
     if (g?.kind === 'space' && g.axis) {
       // the line (x or y = at) and how far what is beyond it has moved
       const d = r2(g.d), [tx, ty] = g.axis === 'x' ? [d, 0] : [0, d];
@@ -543,7 +672,9 @@ export class Editor {
       const items = this.board.query([v[0] - tx, v[1] - ty, v[2] - tx, v[3] - ty]).filter((it) => g.ids.has(it.id));
       out.moving = { items, f: 1, tx, ty, rot: 0 };
     }
-    const box = this.selectionBox();
+    const resizing = g?.kind === 'resize' ? this.#resized(g) : null;
+    const box = resizing ? resizing.bbox : this.selectionBox();
+    if (resizing) out.moving = { items: [resizing], f: 1, tx: 0, ty: 0, rot: 0 };
     if (box) {
       const transforming = g?.kind === 'move' || g?.kind === 'scale' || g?.kind === 'rotate';
       const [f, tx, ty, rot] = transforming ? this.#transformOf(g) : [1, 0, 0, 0];
@@ -554,11 +685,10 @@ export class Editor {
       } else out.selection = [box[0] * f + tx, box[1] * f + ty, box[2] * f + tx, box[3] * f + ty];
       if (transforming) out.moving = { items: this.#selected(), f, tx, ty, rot };
       const pad = SELECTION_PAD_PX / z;
-      if (this.tool === 'lasso') {
-        if (g?.kind !== 'rotate') out.handle = [out.selection[2] + pad, out.selection[3] + pad, HANDLE_PX / z];
-        // the turning handle, and the top of the box its stem starts from
-        out.turnHandle = [...this.#turnHandle(out.selection), HANDLE_PX / z, out.selection[1] - pad];
-      }
+      const shown = this.#handles();
+      if (shown.scale && g?.kind !== 'rotate') out.handle = [out.selection[2] + pad, out.selection[3] + pad, HANDLE_PX / z];
+      // the turning handle, and the top of the box its stem starts from
+      if (shown.turn) out.turnHandle = [...this.#turnHandle(out.selection), HANDLE_PX / z, out.selection[1] - pad];
     }
     if ((this.tool === 'eraser' || g?.kind === 'erase') && this.pointer && g?.kind !== 'pan') {
       out.eraser = [this.pointer[0], this.pointer[1], this.eraser.size / z];
@@ -578,7 +708,7 @@ export class Editor {
   movableAt(x, y) {
     const [wx, wy] = cam.toWorld(this.camera, x, y);
     const pad = 4 / this.camera.zoom;
-    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind !== 'stroke');
+    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind === 'text' || it.kind === 'image');
     return drawOrder(hits).reverse().find((it) => covers(it, wx, wy, pad)) ?? null;
   }
 
@@ -692,7 +822,7 @@ export class Editor {
       dx = cx - (b[0] + b[2]) / 2;
       dy = cy - (b[1] + b[3]) / 2;
     }
-    const copies = items.map((it) => translate(makeItem({ ...it, id: newId(), z: this.board.nextZ() }), dx, dy));
+    const copies = this.#copies(items, dx, dy);
     this.board.commit([], copies);
     this.setTool('lasso');
     this.setSelection(copies.map((c) => c.id));
@@ -748,10 +878,16 @@ export class Editor {
     if (items.length) this.board.commit(items, items.map((it) => makeItem({ ...it, color })));
   }
 
+  /** New items like `items`, moved by (dx, dy), on top; frames among them as the last slides. */
+  #copies(items, dx, dy) {
+    let order = nextOrder(this.board.items.values());
+    return items.map((it) => translate(makeItem({ ...it, id: newId(), z: this.board.nextZ(), ...(it.kind === 'frame' && { order: order++ }) }), dx, dy));
+  }
+
   duplicate() {
     if (!this.selection.size) return;
     const d = 24 / this.camera.zoom;
-    const copies = this.#selected().map((it) => translate(makeItem({ ...it, id: newId(), z: this.board.nextZ() }), d, d));
+    const copies = this.#copies(this.#selected(), d, d);
     this.board.commit([], copies);
     this.setSelection(copies.map((c) => c.id));
   }

@@ -8,7 +8,9 @@
 //
 // Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
 // the editor draws live: the stroke in progress, the lasso, the selection, space being put in
-// or taken out, the eraser, the laser.
+// or taken out, the eraser, the laser. Frames (slides) are not in the tiles: they are drawn
+// every frame between the pattern and the tiles, so that they are under everything, their
+// lines and names the same size on the screen whatever the zoom.
 //
 // Items are drawn in drawOrder (board.js): as stacked, highlighter under ink. Text boxes are
 // drawn as pictures too: each is an SVG whose <foreignObject> holds its HTML and MathML (the
@@ -26,6 +28,7 @@ import { drawOrder, textRoom } from './board.js';
 import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
 import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
+import { labelBox, LABEL_PX, LABEL_GAP_PX } from './frames.js';
 
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
@@ -137,6 +140,8 @@ export class Renderer {
     this.background = 'dots';
     this.surface = 'paper'; // or 'blackboard' (surface.js)
     this.accent = '#a1155b';
+    /** whether frames' names are drawn (not while presenting) */
+    this.labels = true;
     /** @type {Map<string, {canvas: HTMLCanvasElement|null, rect: number[], stale: boolean}>} */
     this.tiles = new Map();
     this.frame = 0; // counts draw()s: a tile's `used` is the last frame that showed it
@@ -294,6 +299,7 @@ export class Renderer {
     const level = 2 ** Math.floor(Math.log2(s));
     let complete = true;
     for (const it of board.drawQuery(box)) {
+      if (it.kind === 'frame') { this.drawFrame(ctx, it, s, false); continue; }
       // strokes at least a device pixel wide, or a board seen from afar is hardly there
       if (it.kind === 'stroke') { drawStroke(ctx, it, level >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, level), this.surface, false, 1.2 / s); continue; }
       if (it.kind !== 'text') {
@@ -313,8 +319,46 @@ export class Renderer {
     return { canvas, complete };
   }
 
+  /**
+   * Draw a frame at `zoom` (screen pixels per world unit): a thin rounded outline, and its
+   * name above its top-left corner (cut to the frame's width), in the surface's quiet colours.
+   */
+  drawFrame(ctx, f, zoom, label = true) {
+    const look = lookOf(this.surface);
+    ctx.save();
+    ctx.lineWidth = 1.25 / zoom;
+    ctx.strokeStyle = look.frame;
+    ctx.beginPath();
+    ctx.roundRect(f.x, f.y, f.w, f.h, Math.min(8 / zoom, f.w / 4, f.h / 4));
+    ctx.stroke();
+    if (label && f.name) {
+      ctx.font = `500 ${LABEL_PX / zoom}px ${TEXT_FONT}`;
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = look.label;
+      const room = labelBox(f, zoom)[2] - f.x;
+      let name = f.name;
+      if (ctx.measureText(name).width > room) {
+        while (name.length > 1 && ctx.measureText(`${name}…`).width > room) name = name.slice(0, -1);
+        name += '…';
+      }
+      ctx.fillText(name, f.x, f.y - LABEL_GAP_PX / zoom);
+    }
+    ctx.restore();
+  }
+
+  /** The frames in `view` (but those drawn live), under the tiles. */
+  #drawFrames(view, zoom) {
+    const { board, hidden } = this.editor;
+    const pad = 30 / zoom; // their names, above them
+    for (const f of board.frames()) {
+      if (hidden.has(f.id) || !intersects([f.bbox[0], f.bbox[1] - pad, f.bbox[2], f.bbox[3]], view)) continue;
+      this.drawFrame(this.ctx, f, zoom, this.labels);
+    }
+  }
+
   /** Draw an item of the board at `scale` device pixels per world unit; `clear`: on a tile (drawStroke). */
   drawItem(ctx, it, scale, clear = false) {
+    if (it.kind === 'frame') { this.drawFrame(ctx, it, scale / this.dpr); return; }
     if (it.kind === 'stroke') { drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface, clear); return; }
     // text and pictures: drawn from their corner, turned about it
     ctx.save();
@@ -360,7 +404,7 @@ export class Renderer {
     const rect = [i * size, j * size, (i + 1) * size, (j + 1) * size];
     const { board, hidden } = this.editor;
     // in the order of the whole board: drawOrder of just these could differ
-    const items = board.drawQuery(rect).filter((it) => !hidden.has(it.id));
+    const items = board.drawQuery(rect).filter((it) => !hidden.has(it.id) && it.kind !== 'frame');
     let canvas = null;
     if (items.length) {
       canvas = this.spare.pop() ?? document.createElement('canvas');
@@ -415,6 +459,10 @@ export class Renderer {
     const s = 2 ** level;
     const size = TILE / s;
     const view = viewRect(c, W / dpr, H / dpr);
+    // the frames, under everything
+    ctx.setTransform(scale, 0, 0, scale, -c.x * scale, -c.y * scale);
+    this.#drawFrames(view, c.zoom);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     const i0 = Math.floor(view[0] / size), i1 = Math.floor(view[2] / size);
     const j0 = Math.floor(view[1] / size), j1 = Math.floor(view[3] / size);
     const start = performance.now();
@@ -506,6 +554,20 @@ export class Renderer {
       drawStroke(ctx, live.stroke, runs, this.surface);
     }
     ctx.lineWidth = 1.25 / zoom;
+    if (live.frame) {
+      // a frame being drawn: dashed, with the name it will have
+      const [x0, y0, x1, y1] = live.frame.box;
+      ctx.fillStyle = hexAlpha(this.accent, 0.04);
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      ctx.strokeStyle = this.accent;
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.setLineDash([]);
+      ctx.font = `500 ${LABEL_PX / zoom}px ${TEXT_FONT}`;
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = this.accent;
+      ctx.fillText(live.frame.name, x0, y0 - LABEL_GAP_PX / zoom);
+    }
     if (live.lasso && live.lasso.length >= 4) {
       const p = new Path2D();
       p.moveTo(live.lasso[0], live.lasso[1]);
