@@ -8,7 +8,7 @@
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, clampZ } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
@@ -28,6 +28,28 @@ const SNAP_DEG = 4; // a turn this close to a quarter (or, with shift, a 15° st
 const DRAG_PX = 4; // a press that moves less than this (on screen) is a click
 export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
 export const LASER_POINTS = 1000; // a laser trail keeps its last this many points (it is sent whole)
+
+/**
+ * A text box being edited (`e`: its place, size and colour, and the `item` they were taken
+ * from) after the box changed under it (`current`: moved, scaled or turned by a peer, an undo,
+ * a merge): it takes the new place and turn, and the new size and colour unless they were
+ * changed in the editor. Pure.
+ * @template {{item: import('./board.js').Text | null, x: number, y: number, size: number, color: string, rot: number}} E
+ * @param {E} e  @param {import('./board.js').Text | undefined} current
+ * @returns {E}
+ */
+export function followEdit(e, current) {
+  if (!e.item || !current || current === e.item) return e;
+  return {
+    ...e,
+    item: current,
+    x: current.x,
+    y: current.y,
+    rot: current.rot ?? 0,
+    size: e.size === e.item.size ? current.size : e.size,
+    color: e.color === e.item.color ? current.color : e.color,
+  };
+}
 const HOLD_PX = 6; // the pen held within this (on screen) is held still
 const SHAPE_MIN_PX = 16; // a stroke smaller than this (on screen) is not made a shape
 const SHAPE_STEP_PX = 8; // a shape's points are this far apart (on screen)
@@ -766,6 +788,7 @@ export class Editor {
    *   step (measured again for the macros it defines)
    */
   commitText(old, fields, also = []) {
+    if (this.board.readOnly) return null; // a view-only board: nothing is written
     const current = old ? this.board.get(old.id) : null;
     // no longer than a board file may hold (ui.js cuts it first, to measure what is kept)
     if (fields.text.length > MAX_TEXT) fields = { ...fields, text: fields.text.slice(0, MAX_TEXT) };
@@ -774,7 +797,9 @@ export class Editor {
       return null;
     }
     if (current && current.text === fields.text && current.color === fields.color && current.size === fields.size) return current;
-    const item = makeText({ ...fields, w: r2(fields.w), h: r2(fields.h), rot: current?.rot ?? 0, id: current?.id, z: current?.z ?? this.board.nextZ() });
+    // where the box is now (a peer may have moved it while it was written), as it is turned
+    const at = current ? { x: current.x, y: current.y } : {};
+    const item = makeText({ ...fields, ...at, w: r2(fields.w), h: r2(fields.h), rot: current?.rot ?? 0, id: current?.id, z: current?.z ?? this.board.nextZ() });
     this.board.commit([...(current ? [current] : []), ...also], [item, ...also]);
     return item;
   }
@@ -785,7 +810,7 @@ export class Editor {
    * @param {{asset: string, w: number, h: number}[]} pictures  w × h in pixels
    */
   insertImages(pictures, at = null) {
-    if (!pictures.length) return [];
+    if (!pictures.length || this.board.readOnly) return [];
     const z = this.camera.zoom;
     const gap = 16 / z;
     const sized = pictures.map(({ asset, w, h }) => {
@@ -824,6 +849,7 @@ export class Editor {
   selectionBox() { return this.#known().box; }
 
   selectAll() {
+    if (this.board.readOnly) return;
     this.setTool('lasso');
     this.setSelection([...this.board.items.keys()]);
   }
@@ -849,7 +875,8 @@ export class Editor {
   /** Paste the copied items: a little lower and to the right each time, or under the pointer
    *  when what was copied is out of sight. */
   paste(items = this.clipboard) {
-    if (!items?.length) return;
+    // on a view-only board nothing is pasted, and the tool stays (its lasso is not shown)
+    if (!items?.length || this.board.readOnly) return;
     let b = null;
     for (const it of items) b = union(b, it.bbox);
     const view = cam.viewRect(this.camera, this.width, this.height);
@@ -925,7 +952,8 @@ export class Editor {
       }
       if (!zs) return;
     }
-    this.board.commit(sel, sel.map((it, k) => makeItem({ ...it, z: zs[k] })));
+    // (never past the z peers and files take, whatever is already there)
+    this.board.commit(sel, sel.map((it, k) => makeItem({ ...it, z: clampZ(zs[k]) })));
   }
 
   /** The text box being edited is not drawn (a text field stands in its place). */
@@ -950,7 +978,7 @@ export class Editor {
   }
 
   duplicate() {
-    if (!this.selection.size) return;
+    if (!this.selection.size || this.board.readOnly) return;
     const d = 24 / this.camera.zoom;
     const copies = this.#copies(this.#selected(), d, d);
     this.board.commit([], copies);

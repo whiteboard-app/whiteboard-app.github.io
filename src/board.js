@@ -37,6 +37,13 @@ export const MAX_TEXT_SIZE = 10000;
 export const MAX_TEXT = 20000;
 export const MAX_FRAME_SIZE = 1e6;
 export const MAX_FRAME_NAME = 200;
+/**
+ * The highest (and, below 0, the lowest) z an item may have: a peer or a file with a higher
+ * one is not taken (sync.js, svgfile.js). A z made here keeps within it, even over an item
+ * at the limit, so that the others always take what is made here.
+ */
+export const MAX_Z = 1e12;
+export const clampZ = (z) => Math.max(-MAX_Z, Math.min(MAX_Z, z));
 const MIN_SIZE = 0.01;
 
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -250,7 +257,7 @@ export class Board {
   }
 
   /** A z above every item so far. */
-  nextZ() { return ++this.maxZ; }
+  nextZ() { return (this.maxZ = clampZ(this.maxZ + 1)); }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 

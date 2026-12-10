@@ -102,13 +102,16 @@ export async function loadItems(id) {
  * The record to put for a board (`meta`) over the one stored. Its `share` and its `github` are
  * kept as stored unless `own` names them: another tab may have shared the board (or stopped),
  * or linked it to a file on GitHub, committed it (a new sha and base) or unlinked it, since this
- * one read it, and an old copy must not undo that. With no record stored, `meta` is put as it is.
+ * one read it, and an old copy must not undo that. With no record stored, `meta` is put as it is
+ * when the save makes the board (`own.create`); otherwise nothing is put (null): the board was
+ * deleted, in another tab say, and a tab that still has it open must not bring it back.
  * Pure.
  * @param {BoardMeta | undefined} stored  @param {BoardMeta} meta
- * @param {{share?: boolean, github?: boolean}} [own]  the fields `meta` decides
+ * @param {{share?: boolean, github?: boolean, create?: boolean}} [own]  the fields `meta` decides
+ * @returns {BoardMeta | null}
  */
 export function metaToPut(stored, meta, own = {}) {
-  if (!stored) return meta;
+  if (!stored) return own.create ? meta : null;
   const { share, github, ...rest } = meta;
   const s = own.share ? share : stored.share;
   const g = own.github ? github : stored.github;
@@ -117,14 +120,21 @@ export function metaToPut(stored, meta, own = {}) {
   return { ...rest, ...(s ? { share: s } : {}), ...(g ? { github: g } : {}) };
 }
 
-function putMeta(boards, meta, own) {
+/** Put a board's record (see metaToPut), then run `then` if it was put. */
+function putMeta(boards, meta, own, then = () => {}) {
   const req = boards.get(meta.id);
-  req.onsuccess = () => { boards.put(metaToPut(req.result, meta, own)); };
+  req.onsuccess = () => {
+    const m = metaToPut(req.result, meta, own);
+    if (!m) return;
+    boards.put(m);
+    then();
+  };
 }
 
 /**
  * @param {BoardMeta} meta
- * @param {{share?: boolean, github?: boolean}} [own]  its `share`, its `github`, as given (see metaToPut)
+ * @param {{share?: boolean, github?: boolean, create?: boolean}} [own]  its `share`, its `github`,
+ * as given; `create`: put it even when no record is stored (see metaToPut)
  */
 export async function putBoard(meta, own = {}) {
   const tx = (await db()).transaction('boards', 'readwrite');
@@ -141,19 +151,21 @@ export async function putBoard(meta, own = {}) {
  */
 export async function saveChange(meta, removedIds, records, own = {}) {
   const tx = (await db()).transaction(['boards', 'items', 'assets'], 'readwrite');
-  const items = tx.objectStore('items');
-  for (const id of removedIds) items.delete([meta.id, id]);
-  for (const r of records) items.put({ ...r, b: meta.id });
-  putMeta(tx.objectStore('boards'), meta, own);
-  const assets = tx.objectStore('assets');
-  for (const id of usedAssets(records)) {
-    const req = assets.get(id);
-    req.onsuccess = () => {
-      if (req.result?.unused === undefined) return;
-      const { unused, ...rest } = req.result;
-      assets.put(rest);
-    };
-  }
+  // nothing for a board deleted meanwhile (in another tab, say), unless this save makes it
+  putMeta(tx.objectStore('boards'), meta, own, () => {
+    const items = tx.objectStore('items');
+    for (const id of removedIds) items.delete([meta.id, id]);
+    for (const r of records) items.put({ ...r, b: meta.id });
+    const assets = tx.objectStore('assets');
+    for (const id of usedAssets(records)) {
+      const req = assets.get(id);
+      req.onsuccess = () => {
+        if (req.result?.unused === undefined) return;
+        const { unused, ...rest } = req.result;
+        assets.put(rest);
+      };
+    }
+  });
   return done(tx);
 }
 

@@ -153,6 +153,9 @@ export function slideCamera(f, w, h, { top = 0, bottom = 0 } = {}) {
   return { x: c.x, y: c.y - top / c.zoom, zoom: c.zoom };
 }
 
+/** Whether slide `f` is no longer where it was when a camera was fitted to it (`shown`: x, y, w, h). */
+export const slideMoved = (shown, f) => !shown || shown[0] !== f.x || shown[1] !== f.y || shown[2] !== f.w || shown[3] !== f.h;
+
 /**
  * The slide a view shows (its world rect `view`): the one holding the view's middle (the
  * smallest, if several do), or else the one it overlaps most; −1 when it shows none.

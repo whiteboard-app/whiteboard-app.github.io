@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, textRoom, makeImage, makeFrame, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME } from './board.js';
+import { makeStroke, makeText, textRoom, makeImage, makeFrame, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME, MAX_Z } from './board.js';
 import { parseRich, toXML, esc, collectMacros } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
@@ -229,7 +229,7 @@ export function fromSVG(text, { keep = false } = {}) {
     if (!it || (it.kind === 'image' && !assets.has(it.asset))) continue;
     if (keep) {
       const id = typeof r.id === 'string' && KEPT_ID.test(r.id) && !seen.has(r.id) ? r.id : it.id;
-      const z = Number.isFinite(r.z) && Math.abs(r.z) < 1e12 ? r.z : it.z;
+      const z = Number.isFinite(r.z) && Math.abs(r.z) <= MAX_Z ? r.z : it.z;
       seen.add(id);
       it = makeItem({ ...plain(it), id, z });
     }

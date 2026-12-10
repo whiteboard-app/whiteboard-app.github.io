@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Board, makeFrame, makeStroke, makeText, makeImage, makeItem, plain, transformItem, drawOrder, MAX_FRAME_SIZE } from '../src/board.js';
-import { slides, nextOrder, defaultName, cleanName, reorder, step, slideAfter, contents, labelBox, labelAt, labelShown, cutName, slideCamera, slideIn, inFrame } from '../src/frames.js';
+import { slides, nextOrder, defaultName, cleanName, reorder, step, slideAfter, contents, labelBox, labelAt, labelShown, cutName, slideCamera, slideIn, inFrame, slideMoved } from '../src/frames.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
 import { Replica, checkItem } from '../src/sync.js';
 import { merge3, fingerprint } from '../src/merge.js';
@@ -151,6 +151,16 @@ test('a slide is shown as big as it fits, between the controls', () => {
   assert.ok(Math.abs(x1 - x0 - (1000 - 24)) < 1e-6, 'the width fills the window but the margin');
   // a small slide is zoomed in
   assert.ok(slideCamera(frame(0, 0, 100, 50, 'B', 1), 1000, 800).zoom > 5);
+});
+
+test('a slide shown is fitted again once it is moved or resized (an undo, a peer), not for a new name', () => {
+  const f = frame(0, 0, 1600, 900, 'A', 1);
+  const shown = [f.x, f.y, f.w, f.h];
+  assert.equal(slideMoved(shown, f), false);
+  assert.equal(slideMoved(shown, frame(0, 0, 1600, 900, 'B', 1)), false);
+  assert.equal(slideMoved(shown, transformItem(f, 1, 400, 0)), true);
+  assert.equal(slideMoved(shown, frame(0, 0, 800, 900, 'A', 1)), true);
+  assert.equal(slideMoved(undefined, f), true);
 });
 
 test('the slide a view shows: the one holding its middle, or the one it overlaps most', () => {
