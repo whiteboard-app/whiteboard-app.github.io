@@ -27,6 +27,7 @@ const TURN_PX = 26; // the turning handle is this far above the selection's box
 const SNAP_DEG = 4; // a turn this close to a quarter (or, with shift, a 15° step) is made exact
 const DRAG_PX = 4; // a press that moves less than this (on screen) is a click
 export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
+export const LASER_POINTS = 1000; // a laser trail keeps its last this many points (it is sent whole)
 const HOLD_PX = 6; // the pen held within this (on screen) is held still
 const SHAPE_MIN_PX = 16; // a stroke smaller than this (on screen) is not made a shape
 const SHAPE_STEP_PX = 8; // a shape's points are this far apart (on screen)
@@ -280,7 +281,12 @@ export class Editor {
         g.rot = e.shift || Math.abs(deg - near) <= SNAP_DEG ? near : Math.round(deg * 10) / 10;
         break;
       }
-      case 'laser': g.trail.pts.push(r2(wx), r2(wy)); break;
+      case 'laser': {
+        const q = g.trail.pts;
+        q.push(r2(wx), r2(wy));
+        if (q.length > 2 * LASER_POINTS) q.splice(0, q.length - 2 * LASER_POINTS);
+        break;
+      }
     }
     this.emit('live');
   }

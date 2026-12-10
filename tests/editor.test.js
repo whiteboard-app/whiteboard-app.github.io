@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Editor } from '../src/editor.js';
+import { Editor, LASER_POINTS } from '../src/editor.js';
 import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, drawOrder, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
 import { readItem } from '../src/svgfile.js';
 
@@ -352,6 +352,18 @@ test('the laser leaves a trail that fades, and nothing on the board', () => {
   assert.ok(ed.pruneLasers(end + 100));
   assert.ok(!ed.pruneLasers(end + 5000));
   assert.equal(ed.live().lasers.length, 0);
+});
+
+test('a laser trail keeps only its last points: it is sent whole, many times a second', () => {
+  const ed = setup();
+  ed.setTool('laser');
+  const pts = [];
+  for (let i = 0; i < 3000; i++) pts.push([i % 500, Math.floor(i / 500)]);
+  drag(ed, pts);
+  const q = ed.lasers[0].pts;
+  assert.equal(q.length, 2 * LASER_POINTS);
+  const [x, y] = pts.at(-1);
+  assert.deepEqual(q.slice(-2), [x, y], 'the newest kept');
 });
 
 test('restacking: to the front and back, and one step past what it overlaps', () => {

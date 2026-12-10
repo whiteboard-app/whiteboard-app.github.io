@@ -391,6 +391,7 @@ test('a picture that did not come is asked for again: later, on reconnecting, wh
   assert.equal(sent.filter((m) => m.t === 'need').length, 1, 'not twice at once');
   await s.start();
   assert.equal(sent.filter((m) => m.t === 'need').length, 2, 'again after reconnecting');
+  now = 3000; // (not asked again when it was asked a moment ago)
   t.onmessage(new TextEncoder().encode('\0' + JSON.stringify({ t: 'aw', from: 'b', aw: null })));
   await s.in; await s.out;
   assert.equal(sent.filter((m) => m.t === 'need').length, 3, 'again when someone new comes');
@@ -469,20 +470,40 @@ test('pieces of many frames at once, interleaved: those that found room all come
   await r2.close();
 });
 
-test('a hello sent again and again (replayed) is answered once, then once more a little later', async () => {
+test('hellos sent again and again, or under ever new names, get one answer at a time; a replayed one none', async () => {
   const s = await newSecrets();
   const rec = [];
-  const a = new Session({ peer: 'a', name: 'a', transport: { send: (b) => rec.push(b), onmessage: null }, ...(await keysFor(s)), snapshot: () => [], apply() {} });
-  await a.start();
-  let states = 0;
-  const t = { send() { states++; }, onmessage: null };
-  const b = new Session({ peer: 'b', name: 'b', transport: t, ...(await keysFor(s)), snapshot: () => [], apply() {} });
-  for (let i = 0; i < 100; i++) t.onmessage(rec[0]);
+  const v = new Session({ peer: 'v', name: 'v', transport: { send: (b) => rec.push(b), onmessage: null }, ...(await keysFor(s, { edit: false })), snapshot: () => [], apply() {} });
+  for (let k = 0; k < 50; k++) { v.peer = `fake${k}`; await v.start(); }
+  const states = [];
+  const t = { send(b) { states.push(b); }, onmessage: null };
+  const b = new Session({ peer: 'b', name: 'b', transport: t, ...(await keysFor(s)), snapshot: () => [{ id: 'q', v: [1, 'b'], item: null }], apply() {} });
+  for (let i = 0; i < 100; i++) t.onmessage(rec[0]); // one replayed: read once
   await b.in; await b.out;
-  assert.equal(states, 1);
+  assert.equal(states.length, 1);
+  for (const f of rec.slice(1)) t.onmessage(f); // the others: one answer, a little later, to them all
+  await b.in; await b.out;
+  assert.equal(states.length, 1);
   await new Promise((r) => setTimeout(r, 2100));
   await b.out;
-  assert.equal(states, 2);
+  assert.equal(states.length, 2);
+  const to = JSON.parse(new TextDecoder().decode(await decrypt(await linkKey(s.key), states[1].subarray(65)))).to;
+  assert.equal(to.length, 49);
+  // each of them takes it
+  const got = [];
+  const w = new Session({ peer: 'fake7', name: 'w', transport: { send() {}, onmessage: null }, ...(await keysFor(s, { edit: false })), snapshot: () => [], apply: (e) => got.push(e) });
+  w.o.transport.onmessage(states[1]);
+  await w.in;
+  assert.deepEqual(got, [[{ id: 'q', v: [1, 'b'], item: null }]]);
+  // more than a room holds: everyone takes the answer
+  rec.length = 0;
+  for (let k = 50; k < 200; k++) { v.peer = `fake${k}`; await v.start(); }
+  for (const f of rec) t.onmessage(f);
+  await b.in;
+  await new Promise((r) => setTimeout(r, 2100));
+  await b.out;
+  assert.equal(states.length, 3);
+  assert.equal(JSON.parse(new TextDecoder().decode(await decrypt(await linkKey(s.key), states[2].subarray(65)))).to, '*');
   await b.close();
 });
 
@@ -537,4 +558,86 @@ test('a viewer gone quiet and heard of again is still a viewer; someone not know
   for (let i = 0; i < 1100; i++) await send({ t: 'hello', from: `x${i}`, name: 'x', entries: [] });
   assert.ok(me.known.size <= 1000);
   assert.equal(me.known.get('ed'), 'edit', 'viewers are forgotten first');
+});
+
+test('pieces from someone without the key cannot hold up the frames of others, nor much memory', async () => {
+  const s = await newSecrets();
+  let now = 0;
+  const keys = await keysFor(s);
+  const out = [];
+  const a = new Session({ peer: 'a', name: 'a', transport: { send: (f) => out.push(f), onmessage: null }, ...keys, snapshot: () => [], apply() {}, now: () => now });
+  const t = { send() {}, onmessage: null };
+  const got = [];
+  const b = new Session({ peer: 'b', name: 'b', transport: t, ...keys, snapshot: () => [], apply: (e) => got.push(...e), now: () => now });
+  // first pieces of 16 frames "of 341 pieces" (the header is in the clear), each kept growing
+  const PIECE = 192 * 1024;
+  const junk = (k, i) => { const f = new Uint8Array(13 + PIECE); f[0] = 2; f[1] = k + 1; f[10] = i; f[11] = 341 >> 8; f[12] = 341 & 255; return f; };
+  for (let k = 0; k < 16; k++) t.onmessage(junk(k, 0));
+  now = 1000;
+  for (let k = 0; k < 16; k++) t.onmessage(junk(k, 1));
+  await b.in;
+  assert.equal(b.pieces.size, 16);
+  const entries = [];
+  for (let i = 0; i < 3000; i++) entries.push({ id: `i${i}`, v: [i + 1, 'a'], item: plain(makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: Array.from({ length: 60 }, (_, j) => j), z: i + 1 })) });
+  await a.changed(entries);
+  assert.ok(out.length > 1, 'in pieces');
+  now = 2000;
+  for (const f of out) t.onmessage(f);
+  await b.in;
+  assert.equal(got.length, 3000, 'the frame came through');
+  // a frame that keeps growing but never completes goes STALE_MS after its first piece
+  for (let i = 2; i < 6; i++) { now += 30000; t.onmessage(junk(0, i)); await b.in; b.tick(); }
+  assert.ok(![...b.pieces.values()].some((p) => p.got > 2), 'dropped though it grew');
+  // and what is kept in pieces stays bounded: 16 frames of 341 pieces would be about 1 GB
+  b.pieces.clear(); b.buffered = 0;
+  for (let k = 0; k < 3; k++) for (let i = 0; i < 340; i++) { t.onmessage(junk(k, i)); if (i % 50 === 0) await b.in; }
+  await b.in;
+  assert.ok(b.buffered <= 128 * 1024 * 1024, `${b.buffered} bytes kept`);
+  assert.equal(b.buffered, [...b.pieces.values()].reduce((n, p) => n + p.bytes, 0));
+});
+
+test('a picture asked for again and again (or a `need` replayed) is sent once in a while', async () => {
+  const { sha256 } = await import('../src/crypto.js');
+  const s = await newSecrets();
+  let now = 0;
+  const pic = new Uint8Array(1000).map((_, i) => i * 7);
+  const id = await sha256(pic);
+  const sent = [];
+  const t = { send: (f) => sent.push(f), onmessage: null };
+  const a = new Session({ peer: 'a', name: 'a', transport: t, ...(await keysFor(s)), snapshot: () => [], apply() {}, now: () => now, getAsset: async (x) => (x === id ? { type: 'image/png', bytes: pic } : null) });
+  const asks = [];
+  const v = new Session({ peer: 'v', name: 'v', transport: { send: (f) => asks.push(f), onmessage: null }, ...(await keysFor(s, { edit: false })), snapshot: () => [], apply() {}, now: () => now });
+  await v.want([id]);
+  for (let k = 0; k < 20; k++) t.onmessage(asks[0]); // replayed
+  await a.in; await a.out;
+  assert.equal(sent.length, 1);
+  now = 31000;
+  await v.want([id]); // asked again, a fresh frame
+  t.onmessage(asks.at(-1));
+  await a.in; await a.out;
+  assert.equal(sent.length, 2, 'once more, after a while');
+  await v.want([id]);
+  t.onmessage(asks.at(-1)); // asked again at once (by another name, say)
+  await a.in; await a.out;
+  assert.equal(sent.length, 2, 'not twice in a row');
+});
+
+test('a view link cannot speak for an editor: its name, its pointer, its bye', async () => {
+  const s = await newSecrets();
+  const net = relay();
+  const a = browser('a', net, await keysFor(s));
+  const b = browser('b', net, await keysFor(s));
+  await a.session.start(); await b.session.start();
+  await settle();
+  const fake = new Session({ peer: 'a', name: 'Mallory', transport: net.join(), ...(await keysFor(s, { edit: false })), snapshot: () => [], apply() {} });
+  await fake.setName('Mallory');
+  await fake.aware({ v: { r: [0, 0, 10, 10], age: 0 } });
+  await fake.close();
+  await settle();
+  assert.equal(b.session.peers.get('a')?.name, 'a');
+  assert.ok(!b.seen.some(([p]) => p === 'a'), 'no pointer, no presenting, no bye in its name');
+  // its own frames still come
+  await a.session.aware({ c: [1, 2] });
+  await settle();
+  assert.deepEqual(b.seen.at(-1), ['a', { c: [1, 2] }]);
 });
