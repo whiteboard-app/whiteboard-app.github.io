@@ -25,6 +25,7 @@ import { merge3, fingerprint, restoreTo } from './merge.js';
 import { SURFACES, inkOn } from './surface.js';
 import { versionLabel } from './version.js';
 import { Presenters, viewField } from './follow.js';
+import { PALETTE, readColor, colorName, defaultColor, ownColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
 import { findText, boardMatches } from './boardlist.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
@@ -52,6 +53,7 @@ let opening = Promise.resolve();
 /** this page's name in version stamps and among the peers: new for every page load */
 const PEER = newId();
 const NAME = 'whiteboard:name';
+const COLOR = 'whiteboard:color'; // the colour chosen to be known by (people.js)
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
 const SWEPT = 'whiteboard:swept'; // when the pictures no board uses were last swept (assets.js)
 /** @type {Replica} */ let replica = new Replica(PEER);
@@ -504,12 +506,15 @@ function rename() {
 // ---- sharing ------------------------------------------------------------------
 
 const myName = () => localStorage.getItem(NAME) || 'Guest';
+/** The colour chosen here (checked), or null. */
+const chosenColor = () => readColor(localStorage.getItem(COLOR));
+/** This browser's colour as the others see it: the one chosen, or one not taken before. */
+const myColor = () => ownColor(PEER, chosenColor(), session?.peers ?? []);
 
-/** A colour for a peer, from its id. */
+/** A peer's colour: the one they sent (checked in session.js), or one from their id. */
 function colorFor(peer) {
-  let h = 0;
-  for (const ch of peer) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${h % 360} 70% 42%)`;
+  if (peer === PEER) return session?.color ?? myColor();
+  return session?.peers.get(peer)?.color ?? defaultColor(peer);
 }
 
 const readOnly = () => !!(meta?.share && !meta.share.d);
@@ -564,7 +569,7 @@ async function connect() {
   // what a session gets after it was closed (another board opened) is not this board's
   const current = () => session === s;
   const s = new Session({
-    peer: PEER, name: myName(), transport, ...keys,
+    peer: PEER, name: myName(), color: myColor(), transport, ...keys,
     snapshot: () => replica.snapshot(editor.board.all()),
     apply: (entries) => {
       if (!current()) return;
@@ -583,6 +588,9 @@ async function connect() {
     },
     onPeers: () => {
       if (!current()) return;
+      // without a colour chosen: another one, if someone who came first has this one
+      const mine = myColor();
+      if (mine !== s.color) s.setName(myName(), mine);
       prunePeers();
       updateShare();
       if (presenting !== null) sendAwareness(true); // someone new: show them where to look
@@ -744,10 +752,17 @@ function onAwareness(peer, aw) {
   if (!aw || typeof aw !== 'object') { presenters.drop(peer); updateFollow(); return; }
   presenters.seen(peer, aw.v, performance.now());
   updateFollow();
-  const v = peerViews.get(peer) ?? { color: colorFor(peer) };
+  const v = peerViews.get(peer) ?? {};
+  v.color = colorFor(peer);
+  v.ink = textOn(v.color);
   v.name = session?.peers.get(peer)?.name || 'Guest';
   v.cursor = point(aw.c) ? aw.c : null;
+  const { view, busy } = readPresence(aw);
+  v.view = view;
+  const was = v.busy;
+  v.busy = busy;
   peerViews.set(peer, v);
+  if (was !== busy) updatePeople();
   const l = aw.l;
   if (l && typeof l.id === 'string' && Array.isArray(l.p) && l.p.length <= 40000 && l.p.every((x) => typeof x === 'number' && Number.isFinite(x))) {
     const key = `${peer}/${l.id.slice(0, 20)}`;
@@ -763,7 +778,10 @@ function onAwareness(peer, aw) {
 /** Forget the pointers and trails of those who have gone. */
 function prunePeers() {
   const here = session?.peers ?? new Map();
-  for (const id of peerViews.keys()) if (!here.has(id)) peerViews.delete(id);
+  for (const [id, v] of peerViews) {
+    if (!here.has(id)) peerViews.delete(id);
+    else { v.color = colorFor(id); v.ink = textOn(v.color); } // a new colour, perhaps
+  }
   for (const [key, t] of remoteTrails) if (!here.has(key.split('/')[0])) { t.end ??= performance.now(); remoteTrails.delete(key); }
   presenters.keepOnly(here);
   updateFollow();
@@ -874,6 +892,7 @@ function sendAwareness(force = false) {
     aw.l = { id: trailIds.get(myTrail), p: myTrail.pts, end: true };
     myTrail = null;
   }
+  Object.assign(aw, presenceFields(viewRect(editor.camera, editor.width, editor.height), g?.kind === 'draw' || g?.kind === 'erase'));
   if (presenting !== null) aw.v = viewField(viewRect(editor.camera, editor.width, editor.height), presenting, performance.now(), presentId);
   session.aware(aw);
 }
@@ -889,6 +908,7 @@ function applyReadOnly() {
 function updateShare() {
   const btn = $('shareBtn');
   if (!btn || !meta) return;
+  updatePeople();
   const shared = !!meta.share;
   const others = session ? [...session.peers.values()] : [];
   const status = !shared ? 'off' : !session ? 'locked' : relay?.status ?? 'connecting';
@@ -911,6 +931,7 @@ function updateShare() {
     dot.className = 'peerdot';
     dot.style.background = colorFor(id);
     li.append(dot, document.createTextNode(p.name || 'Guest'));
+    if (id !== PEER && p.view) li.append(document.createTextNode(' · view only'));
     if (id === pr?.peer) {
       li.append(document.createTextNode(' · presenting'));
       if (id !== PEER && !following) {
@@ -936,7 +957,104 @@ function updateShare() {
 function toggleShare(show = $('sharePanel').hidden) {
   $('sharePanel').hidden = !show;
   $('shareBtn').setAttribute('aria-expanded', String(show));
-  if (show) { $('myName').value = myName(); updateShare(); }
+  if (show) { $('myName').value = myName(); updateColors(); updateShare(); }
+}
+
+// ---- who is here: avatars by the share button, and the colour chosen ----
+
+let peopleShown = '';
+/** Avatars of those here (and of this browser), while connected with others; a click goes to them. */
+function updatePeople() {
+  const row = $('people');
+  const on = !!(meta?.share && session && relay?.status === 'open' && session.peers.size);
+  if (!on) { if (!row.hidden) { row.hidden = true; row.replaceChildren(); peopleShown = ''; } return; }
+  const pr = presenter();
+  const person = (id, p) => ({
+    id, name: p.name || 'Guest', color: colorFor(id), view: id === PEER ? readOnly() : !!p.view,
+    busy: id !== PEER && !!peerViews.get(id)?.busy, presenting: id === pr?.peer,
+  });
+  const others = [...session.peers].map(([id, p]) => person(id, p));
+  const me = person(PEER, { name: myName() });
+  // a narrow window: two places, oneself left out (the share button's label goes: app.css)
+  const narrow = innerWidth <= 640;
+  const { shown, more } = pickAvatars(others, narrow ? null : me, { max: narrow ? 2 : innerWidth <= 900 ? 3 : 6, first: pr?.peer ?? null });
+  const key = JSON.stringify([shown, more]);
+  if (key === peopleShown && !row.hidden) return;
+  peopleShown = key;
+  row.hidden = false;
+  const els = shown.map((p) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'avatar';
+    b.classList.toggle('me', p.id === PEER);
+    b.classList.toggle('busy', p.busy);
+    b.classList.toggle('presenting', p.presenting);
+    b.textContent = initials(p.name);
+    b.style.setProperty('--c', p.color); // checked: readColor's #rrggbb
+    b.style.color = textOn(p.color);
+    const notes = [p.id === PEER && 'you', p.presenting && 'presenting', p.view && 'view only', p.busy && 'drawing'].filter(Boolean);
+    const what = p.id === PEER ? 'your name and colour: in the share panel' : p.presenting && !following ? 'click to follow their view' : 'click to go where they are';
+    b.title = `${p.name}${notes.length ? ` (${notes.join(', ')})` : ''}\n${what}`;
+    b.setAttribute('aria-label', `${p.name}${notes.length ? `, ${notes.join(', ')}` : ''}`);
+    b.dataset.peer = p.id;
+    return b;
+  });
+  if (more) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'avatar more';
+    b.textContent = `+${more}`;
+    b.title = `${more} more here: see them all in the share panel`;
+    els.splice(shown.at(-1)?.id === PEER ? els.length - 1 : els.length, 0, b);
+  }
+  row.replaceChildren(...els);
+}
+
+/** Go to where someone is: follow them if they present, else fit their window's view, or their pointer. */
+function goToPeer(peer) {
+  if (!session || peer === PEER) { toggleShare(true); return; }
+  if (!session.peers.has(peer)) return;
+  const name = peerName(peer);
+  const pr = presenter();
+  if (pr?.peer === peer) { if (!following) followPresenter(); return; }
+  const v = peerViews.get(peer);
+  if (v?.view) {
+    editor.setCamera(fit(v.view, innerWidth, innerHeight, 0, Infinity));
+    toast(`What ${name} sees.`, 2000);
+  } else if (v?.cursor) {
+    const z = editor.camera.zoom;
+    editor.setCamera({ x: v.cursor[0] - innerWidth / 2 / z, y: v.cursor[1] - innerHeight / 2 / z, zoom: z });
+    toast(`Where ${name} points.`, 2000);
+  } else toast(`It is not known yet where ${name} is.`);
+}
+
+/** The colours to choose from (share panel): the palette's, and "auto". */
+function updateColors() {
+  const row = $('myColors'), chosen = chosenColor();
+  if (!row.children.length) {
+    for (const p of [...PALETTE, null]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = p ? 'colorchoice' : 'colorchoice auto';
+      if (p) b.style.setProperty('--c', p.color);
+      b.dataset.color = p?.id ?? '';
+      b.title = p ? `${p.id}: your colour for the others` : 'auto: a colour no one here has yet';
+      b.setAttribute('aria-label', p ? p.id : 'auto');
+      if (!p) b.textContent = 'auto';
+      row.append(b);
+    }
+  }
+  const id = chosen ? colorName(chosen) : '';
+  for (const b of row.children) b.setAttribute('aria-pressed', String(b.dataset.color === id));
+}
+
+function chooseColor(id) {
+  const c = readColor(id);
+  if (c) localStorage.setItem(COLOR, id); else localStorage.removeItem(COLOR);
+  session?.setName(myName(), myColor());
+  updateColors();
+  updateShare();
+  updateFollow();
 }
 
 // ---- files --------------------------------------------------------------------
@@ -2471,7 +2589,8 @@ function resize() {
   renderer.resize(innerWidth, innerHeight, devicePixelRatio || 1);
   if (show) showSlide(); // the slide, fitted to the new size (full screen, say)
   if (following) updateFollow(); // the presenter's view, fitted to the new size
-  else if (presenting !== null) sendAwareness();
+  else sendAwareness();
+  updatePeople();
 }
 
 export function start() {
@@ -2496,7 +2615,7 @@ export function start() {
       renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); if (renaming) placeRename();
       // looking around while following: no longer following
       if (following && editor.camera !== followCam) stopFollowing();
-      if (presenting !== null) sendAwareness();
+      sendAwareness(); // where this window looks: the others can go there
     }
     else if (kind === 'live' || kind === 'selection') {
       renderer.request();
@@ -2596,6 +2715,27 @@ export function start() {
   $('shareStop').addEventListener('click', stopSharing);
   $('presentBtn').addEventListener('click', togglePresent);
   $('followBtn').addEventListener('click', followButton);
+  $('myColors').addEventListener('click', (e) => {
+    const b = e.target.closest('.colorchoice');
+    if (b) chooseColor(b.dataset.color);
+  });
+  {
+    // an avatar: a click goes to them; a long press (a finger: no tooltips) says who it is
+    let press = 0, said = false;
+    $('people').addEventListener('click', (e) => {
+      const b = e.target.closest('.avatar');
+      if (!b || said) { said = false; return; }
+      if (b.dataset.peer) goToPeer(b.dataset.peer); else toggleShare(true);
+    });
+    $('people').addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('.avatar');
+      clearTimeout(press);
+      said = false;
+      if (b && e.pointerType === 'touch') press = setTimeout(() => { said = true; toast(b.title.split('\n')[0]); }, 500);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('people').addEventListener(ev, () => clearTimeout(press));
+    $('people').addEventListener('contextmenu', (e) => e.preventDefault());
+  }
   $('myName').addEventListener('change', (e) => {
     const name = e.target.value.trim().slice(0, 60);
     if (name) localStorage.setItem(NAME, name); else localStorage.removeItem(NAME);

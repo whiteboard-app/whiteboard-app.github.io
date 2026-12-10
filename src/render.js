@@ -763,7 +763,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** Where the others point: an arrow in their colour, with their name. */
+  /** Where the others point: an arrow in their colour, with their name (in `ink`, which reads on it). */
   #drawPeers(zoom) {
     if (!this.peers?.size) return;
     const { ctx } = this;
@@ -787,7 +787,7 @@ export class Renderer {
       const name = (v.name || 'Guest').slice(0, 40);
       const w = ctx.measureText(name).width;
       ctx.fillRect(x + 10 * u, y + 16 * u, w + 8 * u, 17 * u);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = v.ink ?? '#ffffff';
       ctx.fillText(name, x + 14 * u, y + 18.5 * u);
     }
     ctx.restore();
@@ -809,9 +809,11 @@ export class Renderer {
       for (let k = 1; k < n - 1; k++) p.quadraticCurveTo(q[2 * k], q[2 * k + 1], (q[2 * k] + q[2 * k + 2]) / 2, (q[2 * k + 1] + q[2 * k + 3]) / 2);
       if (n > 1) p.lineTo(q[2 * n - 2], q[2 * n - 1]);
       ctx.globalAlpha = alpha;
-      ctx.shadowColor = 'rgba(255, 40, 40, 0.9)';
+      // another's laser glows in their colour (people.js: #rrggbb), this browser's red
+      const c = typeof t.color === 'string' && /^#[0-9a-f]{6}$/.test(t.color) ? t.color : null;
+      ctx.shadowColor = c ? hexAlpha(c, 0.9) : 'rgba(255, 40, 40, 0.9)';
       ctx.shadowBlur = 12 * this.dpr;
-      ctx.strokeStyle = 'rgba(255, 60, 60, 0.85)';
+      ctx.strokeStyle = c ? hexAlpha(c, 0.85) : 'rgba(255, 60, 60, 0.85)';
       ctx.lineWidth = 7 / zoom;
       ctx.stroke(p);
       ctx.shadowBlur = 0;

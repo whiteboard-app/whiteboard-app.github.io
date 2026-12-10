@@ -2,13 +2,16 @@
 // between tabs), encrypted, signed, cut into pieces when large.
 //
 // Messages (JSON, then encrypted with the board's key):
-//   hello  {name, entries, title}      I have come: here is all I have (nothing if I may
-//                                      not edit)
-//   state  {to, name, entries, title}  the answer to a hello: all I have
+//   hello  {name, color, entries, title}      I have come: here is all I have (nothing if I
+//                                             may not edit)
+//   state  {to, name, color, entries, title}  the answer to a hello: all I have
 //   ops    {entries, title?}           I changed this
 // (`title`: the board's name, [name, version], merged like an item)
-//   aw     {name, aw}           where I am and what I point at (cursor, laser), and what I
-//                               show while presenting (follow.js)
+//   aw     {name, color, aw}    where I am and what I point at (cursor, laser), what my
+//                               window shows and whether I draw (people.js), and what I show
+//                               while presenting (follow.js); aw null: only my name or colour
+//                               changed
+// (`color`: "#rrggbb" or a palette id, checked by people.js's readColor)
 //   bye                         I am going
 //   need   {ids}                who has these pictures?
 //   asset  {id, type, data}     a picture (base64); checked against its id, the SHA-256
@@ -23,6 +26,7 @@
 import { encrypt, decrypt, sign, verify, sha256 } from './crypto.js';
 import { IMAGE_TYPES } from './svgfile.js';
 import { validVersion } from './sync.js';
+import { readColor } from './people.js';
 
 const PIECE = 192 * 1024;
 const MAX_FRAME = 64 * 1024 * 1024;
@@ -50,13 +54,14 @@ const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /**
  * @typedef {{send(bytes: Uint8Array): void, onmessage: ((bytes: Uint8Array) => void) | null}} Transport
- * @typedef {{name: string, seen: number}} Peer
+ * @typedef {{name: string, color: string | null, view: boolean, seen: number}} Peer
+ * (`color` checked, or null when they sent none; `view`: they may only look, as far as is known)
  */
 
 export class Session {
   /**
    * @param {{
-   *   peer: string, name: string, transport: Transport,
+   *   peer: string, name: string, color?: string | null, transport: Transport,
    *   key?: CryptoKey | null, signer?: CryptoKey | null, verifier?: CryptoKey | null,
    *   snapshot: () => import('./sync.js').Entry[],
    *   apply: (entries: import('./sync.js').Entry[]) => void,
@@ -74,6 +79,7 @@ export class Session {
     this.o = o;
     this.peer = o.peer;
     this.name = o.name;
+    this.color = readColor(o.color);
     /** @type {Map<string, Peer>} */
     this.peers = new Map();
     this.pieces = new Map();
@@ -97,10 +103,13 @@ export class Session {
 
   /** Say hello (again, after the relay connection came back): everyone answers with all they have. */
   start() {
-    const hello = this.#send({ t: 'hello', name: this.name, ...this.#all() }, true);
+    const hello = this.#send({ t: 'hello', ...this.#me(), ...this.#all() }, true);
     this.#askAgain(0); // (after the relay came back) what did not come before
     return hello;
   }
+
+  /** Who this browser is: its name, and its colour if it has one. */
+  #me() { return this.color ? { name: this.name, color: this.color } : { name: this.name }; }
 
   /** All this browser has, if it may edit. */
   #all() { return this.canWrite ? { entries: this.o.snapshot(), title: this.o.title?.() ?? null } : { entries: [] }; }
@@ -111,8 +120,8 @@ export class Session {
   /** The board was renamed here. */
   renamed() { if (this.canWrite) return this.#send({ t: 'ops', entries: [], title: this.o.title?.() ?? null }, true); }
 
-  /** Someone's name changed (this browser's). */
-  setName(name) { this.name = name; return this.aware(null); }
+  /** This browser's name or colour changed. */
+  setName(name, color = this.color) { this.name = name; this.color = readColor(color); return this.aware(null); }
 
   #take(msg, trusted) {
     if (!trusted) return;
@@ -122,7 +131,7 @@ export class Session {
   }
 
   /** Where this browser's pointer is, what it points at. */
-  aware(aw) { return this.#send({ t: 'aw', name: this.name, aw }, false); }
+  aware(aw) { return this.#send({ t: 'aw', ...this.#me(), aw }, false); }
 
   /** Ask for pictures this browser does not have (again, if asked long enough ago). */
   want(ids) {
@@ -193,7 +202,7 @@ export class Session {
    * again and again (or replayed) get one answer, a little later, not one board each.
    */
   #answer(to) {
-    const state = () => { this.answered.set(to, this.now()); return this.#send({ t: 'state', to, name: this.name, ...this.#all() }, true); };
+    const state = () => { this.answered.set(to, this.now()); return this.#send({ t: 'state', to, ...this.#me(), ...this.#all() }, true); };
     const last = this.answered.get(to);
     if (last === undefined || this.now() - last >= ANSWER_MS) return state();
     if (!this.later.has(to)) this.later.set(to, setTimeout(() => { this.later.delete(to); state(); }, ANSWER_MS));
@@ -255,10 +264,14 @@ export class Session {
     this.readable++;
     if (!msg || typeof msg !== 'object' || typeof msg.from !== 'string' || msg.from === this.peer) return;
     const from = msg.from.slice(0, 40);
-    const name = typeof msg.name === 'string' ? msg.name.slice(0, 60) : this.peers.get(from)?.name ?? '';
+    const had = this.peers.get(from);
+    const name = typeof msg.name === 'string' ? msg.name.slice(0, 60) : had?.name ?? '';
+    const color = 'color' in msg ? readColor(msg.color) : had?.color ?? null;
+    // a hello or a state not signed, on a board with a public key: from a view link
+    const view = msg.t === 'hello' || msg.t === 'state' ? !trusted : had?.view ?? false;
     if (msg.t !== 'bye') {
-      const known = this.peers.has(from);
-      this.peers.set(from, { name, seen: this.now() });
+      const known = !!had;
+      this.peers.set(from, { name, color, view, seen: this.now() });
       if (!known || msg.t === 'hello') this.o.onPeers?.(this.peers);
       if (!known) this.#askAgain(0); // it may have the pictures no one else had
     }
