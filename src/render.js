@@ -653,6 +653,13 @@ export class Renderer {
     this.dpr = dpr;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
+    // shown exactly the size it is drawn for: in CSS units a canvas could be stretched to (100vh
+    // is the height without Safari's bars on an iPad), what is drawn would sit off the pointer,
+    // the more so the further down
+    if (this.canvas.style) {
+      this.canvas.style.width = `${width}px`;
+      this.canvas.style.height = `${height}px`;
+    }
     this.request();
   }
 

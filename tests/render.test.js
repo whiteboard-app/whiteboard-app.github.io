@@ -2,6 +2,7 @@
 // call, bitmaps and images that are only their sizes), to check what it keeps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Renderer, textScale, pictureSize, pictureHalvings } from '../src/render.js';
 import { Board, makeImage, makeStroke, makeText } from '../src/board.js';
 
@@ -166,4 +167,15 @@ test('a stroke drawn small at a scale that keeps changing is simplified once, no
   // a selection being scaled at low zoom: f a little different every frame
   for (let k = 0; k < 60; k++) r.drawItem(ctx(), it, 0.1 * (1 + k * 0.003));
   assert.ok(paths - before <= 2, `${paths - before} paths made`);
+});
+
+test('the board is shown exactly the size it is drawn for', () => {
+  // in CSS units (100vw × 100vh) it could be stretched: on an iPad, 100vh is taller than the
+  // window while Safari's bars show, and the line would sit below the pencil
+  const canvas = { width: 0, height: 0, style: {}, getContext: ctx };
+  const editor = { board: new Board([]), hidden: new Set(), camera: { x: 0, y: 0, zoom: 1 }, live: () => ({ lasers: [] }), pruneLasers: () => false };
+  const r = new Renderer(canvas, editor);
+  r.resize(1024, 702.5, 2);
+  assert.deepEqual([canvas.width, canvas.height, canvas.style.width, canvas.style.height], [2048, 1405, '1024px', '702.5px']);
+  assert.ok(!/100v[wh]/.test(readFileSync(new URL('../src/app.css', import.meta.url), 'utf8').match(/\.board \{[^}]*\}/)[0]), 'no size in CSS units');
 });
