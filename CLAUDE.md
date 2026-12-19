@@ -130,7 +130,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   leaves no history and gives back the redo stack the drag's first commit cleared). While a tap
   is still possible, the view the fingers move is held back (`held`, composed) and dropped if
   it was one, so a tap neither jogs the view nor stops following. Once a pen is seen (in memory only, so a page never stays deaf to fingers),
-  one finger pans and fingers are ignored while the pen is down. Safari's `gesture*` events are
+  one finger pans and fingers are ignored while the pen is down, hovers (`HOVER_MS` since a
+  pen's move with nothing down; a hovering pen counts as seen) or was just lifted
+  (`PALM_MS`). A lone finger that landed within `PALM_BEFORE_MS` of the pen and is still
+  down was the hand: its pan is sent back (`lone`), and what was held back dropped; a
+  pinch, or an older pan, stays. Safari's `gesture*` events are
   ignored while fingers are down (iOS sends them for a finger pinch too).
 - Inserting space (the 'space' tool) is a gesture like a move: its first `DRAG_PX` choose a
   level or upright line at the press, `Board.beyond` gives what lies wholly past it (by the

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Touches, TAKE_BACK_MS, TAP_MS } from '../src/touch.js';
+import { Touches, TAKE_BACK_MS, TAP_MS, PALM_BEFORE_MS } from '../src/touch.js';
 import { Editor } from '../src/editor.js';
 import { Board, makeStroke } from '../src/board.js';
 import * as cam from '../src/camera.js';
@@ -289,9 +289,53 @@ test('a pen that lands while fingers move the view leaves the view as they moved
   const t = new Touches();
   t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
   t.up({ id: 9, type: 'pen', x: 0, y: 0, time: 10 });
+  // a finger panning for a while: meant
   t.down(finger(1, 500, 500, 1000));
   assert.deepEqual(t.move(finger(1, 505, 500, 1030)), []);
-  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 1050 })), ['view', 'down']);
+  const late = 1000 + PALM_BEFORE_MS + 50;
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: late })), ['view', 'down']);
+  t.up({ id: 9, type: 'pen', x: 0, y: 0, time: late + 100 });
+  t.up(finger(1, 505, 500, late + 200));
+  // two fingers pinching, just before the pen: meant too
+  t.down(finger(2, 100, 100, 5000));
+  t.down(finger(3, 300, 100, 5010));
+  assert.equal(t.move(finger(3, 500, 100, 5400))[0].f, 2);
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 5450 })), ['down']);
+});
+
+test('a finger alone just before the pen was the hand: the view it panned goes back', () => {
+  const t = new Touches();
+  t.down({ id: 9, type: 'pen', x: 0, y: 0, time: 0 });
+  t.up({ id: 9, type: 'pen', x: 0, y: 0, time: 10 });
+  // the palm lands and slides, past a tap, so the view moves…
+  t.down(finger(1, 500, 500, 2000));
+  const sent = [...t.move(finger(1, 520, 510, 2100)), ...t.move(finger(1, 540, 530, 2350)), ...t.move(finger(1, 545, 532, 2400))];
+  const [dx, dy] = sent.reduce(([x, y], v) => [x + v.dx, y + v.dy], [0, 0]);
+  assert.deepEqual([dx, dy], [45, 32]);
+  // …then the pencil writes: the view goes back where it was
+  const out = t.down({ id: 9, type: 'pen', x: 100, y: 100, time: 2500 });
+  assert.deepEqual(kinds(out), ['view', 'down']);
+  assert.deepEqual([out[0].dx, out[0].dy, out[0].f], [-45, -32, 1]);
+  // a palm that only jiggled (held back, as a tap might be) moves nothing at all
+  t.up({ id: 9, type: 'pen', x: 100, y: 100, time: 2600 });
+  t.up(finger(1, 545, 532, 2650));
+  t.down(finger(2, 500, 500, 4000));
+  assert.deepEqual(t.move(finger(2, 504, 503, 4050)), []);
+  assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 100, y: 100, time: 4100 })), ['down']);
+});
+
+test('fingers landing while the pen hovers over the board are the hand', () => {
+  const t = new Touches();
+  // a pencil hovering (newer iPads) before it ever touched: a pen is here
+  assert.deepEqual(kinds(t.move({ id: 9, type: 'pen', x: 300, y: 300, time: 0 })), ['move']);
+  assert.ok(t.penSeen);
+  assert.deepEqual(t.down(finger(1, 400, 400, 100)), []);
+  assert.deepEqual(t.move(finger(1, 450, 420, 150)), []);
+  assert.deepEqual(t.down(finger(2, 420, 380, 160)), [], 'no pinch');
+  assert.deepEqual([...t.up(finger(1, 450, 420, 200)), ...t.up(finger(2, 420, 380, 220))], [], 'no undo');
+  // the pencil gone a while: one finger pans again
+  t.down(finger(3, 100, 100, 100 + 1000));
+  assert.equal(t.move(finger(3, 140, 100, 1500))[0].dx, 40);
 });
 
 test('an eraser drag taken back gives back what could be redone', () => {
