@@ -24,7 +24,7 @@ import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './aut
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint, restoreTo } from './merge.js';
 import { SURFACES, inkOn, lookOf } from './surface.js';
-import { versionLabel } from './version.js';
+import { versionLabel, newerBuild, UPDATE_EVERY_MS, UPDATE_GAP_MS } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
 import { findText, boardMatches } from './boardlist.js';
@@ -101,6 +101,37 @@ function toast(text, ms = 4000) {
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ---- a new version ------------------------------------------------------------
+
+/** when the server was last asked; the newer version found, and the one put off with *later* */
+let updateAsked = -Infinity, updateFound = null, updateDismissed = null;
+
+/**
+ * Is a newer version of the app out? The site's version.js says which commit it serves; a
+ * page left open (or an app on a tablet, back from the background) is told, and offered a
+ * reload. Asked of the server past every cache (the service worker answers offline with the
+ * copy it has: this one, so nothing is said).
+ */
+async function checkForUpdate(force = false) {
+  const now = performance.now();
+  if (document.hidden || (!force && now - updateAsked < UPDATE_GAP_MS)) return;
+  updateAsked = now;
+  let text = '';
+  try {
+    const res = await fetch(new URL('src/version.js', location.href), { cache: 'no-store' });
+    if (res.ok) text = await res.text();
+  } catch { return; } // offline: ask again later
+  updateFound = newerBuild(text);
+  if (updateFound && updateFound !== updateDismissed) $('updateBar').hidden = false;
+}
+
+async function reloadForUpdate() {
+  $('updateReload').disabled = true;
+  finishEdit();
+  await flush(); // what is drawn is kept before the page goes
+  location.reload();
 }
 
 // ---- saving -------------------------------------------------------------------
@@ -3038,7 +3069,15 @@ export function start() {
 
   addEventListener('hashchange', navigate);
   addEventListener('pagehide', () => { finishEdit(); flush(); makeThumb(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); makeThumb(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); makeThumb(); } else checkForUpdate(); });
+  // a newer version: asked when the page comes back into sight, and now and then while open
+  setInterval(() => checkForUpdate(true), UPDATE_EVERY_MS);
+  addEventListener('online', () => checkForUpdate());
+  $('updateReload').addEventListener('click', reloadForUpdate);
+  $('updateLater').addEventListener('click', () => {
+    $('updateBar').hidden = true;
+    updateDismissed = updateFound; // told again only of a version newer than this one
+  });
   // back from signing in to GitHub: the address is cleaned (and the board's put back) first
   const back = takeSignInReturn();
   navigate();

@@ -163,6 +163,9 @@ no installation, no account; your boards stay in your browser.
   sent only to GitHub.
 
 It installs as an app (the browser's *install* button) and then starts without a network.
+When a new version of the site is out, an open page says so (when it comes back into sight,
+and every half hour) and offers to *reload*: the board is saved first. *later* waits for the
+next one.
 
 ## Licence
 

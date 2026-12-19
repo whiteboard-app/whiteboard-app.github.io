@@ -442,6 +442,9 @@ body.lowbar .toolbar { top: auto; bottom: var(--zoom-room, 60px); }
 body.stacked .topright { top: 60px; }
 body.stacked .panel:not(.slidespanel) { top: 108px; max-height: calc(100vh - 128px); }
 body.stacked .followbar { top: 112px; }
+/* the new version's bar goes under the presenter's when both are there */
+.followbar:not([hidden]) ~ .updatebar { top: 112px; }
+body.stacked .followbar:not([hidden]) ~ .updatebar { top: 160px; }
 /* a narrow window: the avatars stand for the share button's label (ui.js shows two at most) */
 @media (max-width: 640px) {
   .topright:has(.people:not([hidden])) #shareLabel { display: none; }
@@ -487,7 +490,7 @@ body.stacked .followbar { top: 112px; }
   top: auto; bottom: var(--bar-room, 60px); left: auto; right: 12px;
   width: 300px; max-width: calc(100vw - 24px); max-height: calc(100vh - var(--bar-room, 60px) - 72px);
 }
-.slidespanel button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
+.slidespanel button.primary, .updatebar button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
 .slidelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; counter-reset: slide; }
 .slidelist li { display: flex; align-items: center; gap: 2px; border-radius: 7px; counter-increment: slide; }
 .slidelist li:hover { background: var(--panel); }
@@ -501,7 +504,7 @@ body.stacked .followbar { top: 112px; }
 .slidebar .icon { font-size: 20px; width: 36px; justify-content: center; }
 .slidecount { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
 body.slideshow .topleft, body.slideshow .topright, body.slideshow .zoombar, body.slideshow .panel:not(.colorpanel),
-body.slideshow .followbar, body.slideshow #imageBtn, body.slideshow #redo,
+body.slideshow .followbar:not(.updatebar), body.slideshow #imageBtn, body.slideshow #redo,
 body.slideshow .toolbar [data-tool="lasso"], body.slideshow .toolbar [data-tool="text"],
 body.slideshow .toolbar [data-tool="space"], body.slideshow .toolbar [data-tool="frame"],
 body.slideshow .toolbar [data-tool="pan"] { display: none !important; }
