@@ -40,6 +40,15 @@
 [hidden] { display: none !important; }
 
 html, body { margin: 0; height: 100%; overflow: hidden; }
+/* an app, not a page: a hand resting on the board (a long press) must not select it, nor
+   bring up iOS's callout, whose gesture also takes the touches the pencil needs; text fields
+   stay selectable (and in iPad Safari, typable) */
+body {
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 body {
   background: #fcfbf8;
   transition: background-color 0.2s;
