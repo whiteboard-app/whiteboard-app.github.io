@@ -46,6 +46,12 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   into `SHELL` in `sw.js` (a test checks), and a new top-level file the page needs must be
   copied in `.github/workflows/pages.yml`. The PNG icons are rendered from `icons/icon.svg`
   and `icons/icon-maskable.svg` with `rsvg-convert`.
+- A new version is noticed by `checkForUpdate` (ui.js): it fetches `src/version.js` past
+  every cache and compares the commit Pages wrote there with the page's own `BUILD`
+  (`newerBuild`, version.js; never on a development page). Asked when the page comes back
+  into sight or online (at most every `UPDATE_GAP_MS`), and every `UPDATE_EVERY_MS`; the bar
+  offers *reload* (after `flush`) or *later* (quiet until a newer commit still). The service
+  worker is network first, so a reload is the new version.
 
 ## How it works, briefly
 
