@@ -135,7 +135,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (`PALM_MS`). A lone finger that landed within `PALM_BEFORE_MS` of the pen and is still
   down was the hand: its pan is sent back (`lone`), and what was held back dropped; a
   pinch, or an older pan, stays. Safari's `gesture*` events are
-  ignored while fingers are down (iOS sends them for a finger pinch too).
+  ignored while fingers are down (iOS sends them for a finger pinch too). Nothing on the page
+  but text fields can be selected (app.css: a resting palm is a long press), and the board's
+  `touchstart`/`touchmove` are cancelled for the pencil (`touchType: 'stylus'`) and while more
+  than one touch is down, so that Safari's own gestures (selection, Scribble) do not take the
+  pencil's touches; a lone finger keeps its defaults, for `dblclick`.
 - Inserting space (the 'space' tool) is a gesture like a move: its first `DRAG_PX` choose a
   level or upright line at the press, `Board.beyond` gives what lies wholly past it (by the
   box, as turned; what the line crosses stays), those are hidden from the tiles and drawn live

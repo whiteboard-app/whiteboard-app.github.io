@@ -2759,6 +2759,16 @@ function wireCanvas(canvas) {
     if (touches.owner === null && e.pointerType !== 'touch') { editor.pointer = null; renderer.request(); sendAwareness(true); }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('selectstart', (e) => e.preventDefault());
+  // iPad Safari's own gestures (selection, Scribble's handwriting, a callout) can take the
+  // pencil's touches while a hand rests on the board, and the stroke is never heard: the
+  // pencil's touches, and any while more than one is down, are the board's alone. A single
+  // finger keeps its defaults, so that a double tap still edits a text box (dblclick).
+  const ownTouches = (e) => {
+    if (e.touches.length > 1 || [...e.changedTouches].some((t) => t.touchType === 'stylus')) e.preventDefault();
+  };
+  canvas.addEventListener('touchstart', ownTouches, { passive: false });
+  canvas.addEventListener('touchmove', ownTouches, { passive: false });
   canvas.addEventListener('dblclick', (e) => {
     if (editor.tool !== 'lasso') return;
     const item = editor.textAt(e.clientX, e.clientY);
