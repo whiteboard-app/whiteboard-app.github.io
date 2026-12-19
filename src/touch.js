@@ -4,7 +4,10 @@
 // pass the pointer on to the editor, take back the editor's gesture, move the view, or undo
 // and redo. One finger draws like the mouse; two pan and pinch-zoom, whatever the tool; a
 // quick tap of two fingers is undo, of three redo. Once a pen has been used, fingers no longer
-// draw (palm rejection): one finger pans, and while the pen is down they are not heard at all.
+// draw (palm rejection): one finger pans, and while the pen is down they are not heard at all;
+// nor while it hovers over the board (a pencil that does, on newer iPads, is about to write),
+// nor just after it is lifted. A finger that landed just before the pen was the hand too: the
+// view it panned goes back.
 // While fingers may still be tapping, the view they move is held back, and dropped if it was a
 // tap: an undo tap does not jog the view (nor stop following a presenter).
 //
@@ -20,6 +23,10 @@ export const TAP_MS = 300;
 export const TAP_PX = 12;
 /** after the pen is lifted, fingers landing this soon (ms) are the hand that holds it: not heard */
 export const PALM_MS = 500;
+/** a single finger that landed this soon (ms) before the pen, and is still down, was the hand */
+export const PALM_BEFORE_MS = 600;
+/** fingers landing this soon (ms) after the pen was last seen hovering are the hand */
+export const HOVER_MS = 300;
 
 /**
  * @typedef {{id: number, type: string, x: number, y: number, time: number}} Pointer
@@ -40,6 +47,10 @@ export class Touches {
     this.penDown = false;
     /** when the pen was last lifted (fingers landing soon after are the hand) */
     this.penUpAt = -Infinity;
+    /** when the pen was last seen hovering over the board */
+    this.penHoverAt = -Infinity;
+    /** the finger panning alone, when it landed, and how far it has moved the view (sent) */
+    this.lone = null;
     /** the pointer whose gesture the editor follows, or null */
     this.owner = null;
     /** the editor took no gesture from the finger that has it (a click of the text tool) */
@@ -72,7 +83,7 @@ export class Touches {
   /** @param {Pointer} p @returns {Action[]} */
   down(p) {
     if (p.type !== 'touch') return this.#otherDown(p);
-    const palm = this.penDown || (this.penSeen && p.time - this.penUpAt < PALM_MS);
+    const palm = this.penDown || (this.penSeen && p.time - this.penUpAt < PALM_MS) || p.time - this.penHoverAt < HOVER_MS;
     const f = { x: p.x, y: p.y, x0: p.x, y0: p.y, t0: p.time, path: 0, ignored: palm };
     this.fingers.set(p.id, f);
     if (f.ignored) return [];
@@ -81,13 +92,18 @@ export class Touches {
     if (n === 1) {
       if (this.owner !== null) { f.ignored = true; return []; } // the mouse is busy
       this.tap = { t0: p.time, most: 1, ok: true };
-      if (this.penSeen) { this.mode = 'pan'; return []; }
+      if (this.penSeen) {
+        this.mode = 'pan';
+        this.lone = { id: p.id, t0: p.time, dx: 0, dy: 0 };
+        return [];
+      }
       this.mode = 'draw';
       this.owner = p.id;
       this.released = false;
       return [{ type: 'down', id: p.id }];
     }
     if (this.tap) this.tap.most = Math.max(this.tap.most, n);
+    this.lone = null; // a pinch is meant
     const out = [];
     if (this.mode === 'draw') {
       // the first finger meant the pinch, not a stroke: take it back while it is young or
@@ -111,6 +127,7 @@ export class Touches {
   move(p) {
     if (p.type !== 'touch') {
       // the mouse or the pen; with no pointer down, it only hovers
+      if (p.type === 'pen' && this.owner !== p.id && !this.penDown) { this.penSeen = true; this.penHoverAt = p.time; }
       if (this.owner === p.id || (this.owner === null && this.mode === 'idle')) return [{ type: 'move', id: p.id }];
       return [];
     }
@@ -121,7 +138,7 @@ export class Touches {
     f.path += Math.hypot(dx, dy);
     if (this.tap && Math.hypot(f.x - f.x0, f.y - f.y0) > TAP_PX) this.tap.ok = false;
     if (this.mode === 'draw' && this.owner === p.id) return this.released ? [] : [{ type: 'move', id: p.id }];
-    if (this.mode === 'pan') return dx || dy ? this.#view({ type: 'view', dx, dy, x: p.x, y: p.y, f: 1 }, p.time) : [];
+    if (this.mode === 'pan') return dx || dy ? this.#panned(this.#view({ type: 'view', dx, dy, x: p.x, y: p.y, f: 1 }, p.time)) : [];
     if (this.mode === 'pinch' && this.pinch.ids.includes(p.id)) {
       const [mx, my, d] = this.#measure();
       const pc = this.pinch;
@@ -130,6 +147,12 @@ export class Touches {
       return out.dx || out.dy || out.f !== 1 ? this.#view(out, p.time) : [];
     }
     return [];
+  }
+
+  /** Count what a lone finger's pan sent, to take it back if it was the hand. */
+  #panned(out) {
+    if (this.lone) for (const v of out) { this.lone.dx += v.dx; this.lone.dy += v.dy; }
+    return out;
   }
 
   /** Whether what the fingers do may still be a tap (and the view they move is held back). */
@@ -166,6 +189,7 @@ export class Touches {
     if (f.ignored) return [];
     if (cancel && this.tap) this.tap.ok = false;
     const out = [];
+    if (this.lone?.id === p.id) this.lone = null;
     if (this.owner === p.id) {
       if (!this.released) out.push({ type: cancel ? 'cancel' : 'up', id: p.id });
       this.owner = null;
@@ -204,7 +228,14 @@ export class Touches {
         this.released = false;
       }
       for (const f of this.fingers.values()) f.ignored = true;
-      out.push(...this.#release()); // what the fingers did to the view stays
+      const lone = this.lone;
+      this.lone = null;
+      if (lone && this.fingers.has(lone.id) && p.time - lone.t0 <= PALM_BEFORE_MS) {
+        // a finger alone, just before the pen: the hand, not a pan; the view goes back
+        this.held = null;
+        const f = this.fingers.get(lone.id);
+        if (lone.dx || lone.dy) out.push({ type: 'view', dx: -lone.dx, dy: -lone.dy, x: f.x, y: f.y, f: 1 });
+      } else out.push(...this.#release()); // what the fingers did to the view stays
       this.mode = 'idle';
       this.pinch = null;
       this.tap = null;
