@@ -650,8 +650,10 @@ export class Editor {
 
   #addPoint(g, e, first, last = false) {
     const [rx, ry] = cam.toWorld(this.camera, e.x, e.y);
-    // the stroke trails the pointer a little, which takes the jitter out of it
-    if (first || last) { g.sx = rx; g.sy = ry; } else { g.sx += (rx - g.sx) * STREAMLINE; g.sy += (ry - g.sy) * STREAMLINE; }
+    // a mouse's or a finger's stroke trails the pointer a little, which takes the jitter out
+    // of it; a pen's is where the pen is: it does not shake, and trailing it would put the
+    // line off its path (more so the fewer points the browser gives: iPad Safari's 60 a second)
+    if (first || last || g.pen) { g.sx = rx; g.sy = ry; } else { g.sx += (rx - g.sx) * STREAMLINE; g.sy += (ry - g.sy) * STREAMLINE; }
     let target;
     if (g.pen) target = clamp(e.pressure ?? 0.5, 0.05, 1);
     else {

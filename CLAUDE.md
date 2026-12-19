@@ -52,7 +52,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - World coordinates are unbounded; a camera `{x, y, zoom}` maps them to the window.
 - A stroke is `[x, y, pressure, …]`. It is drawn as a smooth curve through the midpoints of
   its points, cut into runs of one width (widths in 8 % steps): the same SVG path data feeds
-  `Path2D` and the exported file.
+  `Path2D` and the exported file. A mouse's or finger's points trail the pointer
+  (`STREAMLINE`, to steady them); a pen's are where the pen is (trailing it put the line off
+  its path, on iPad Safari's 60 points a second by up to 3 px).
 - Items are frozen; every change is "replace these items by those", which gives undo/redo
   for free. Gestures that make several changes (an eraser drag) share a history `group`.
 - Items are strokes, text boxes (`$…$` / `$$…$$` LaTeX in plain text; w × h measured when

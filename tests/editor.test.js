@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Editor, followEdit, LASER_POINTS } from '../src/editor.js';
 import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, drawOrder, plain, MAX_STROKE_SIZE, MAX_TEXT } from '../src/board.js';
 import { readItem } from '../src/svgfile.js';
+import { toScreen } from '../src/camera.js';
 
 function setup(items = []) {
   const ed = new Editor(new Board(items));
@@ -881,4 +882,27 @@ test('on a view-only board, pasting, duplicating, selecting all or writing text 
   assert.equal(ed.tool, 'pan');
   assert.equal(ed.selection.size, 0);
   assert.deepEqual([...ed.board.items.keys()], ['s']);
+});
+
+test('a pen stroke goes where the pen went; a mouse stroke trails it, to steady it', () => {
+  // a quick small loop at 60 points a second (iPad Safari): a stroke that trailed it would be
+  // pixels inside it
+  const loop = Array.from({ length: 10 }, (_, k) => [300 + 15 * Math.cos(k * Math.PI / 5), 300 + 15 * Math.sin(k * Math.PI / 5)]);
+  const off = (pointerType) => {
+    const ed = setup();
+    ed.setTool('pen');
+    const at = (k) => ({ x: loop[k % 10][0], y: loop[k % 10][1], pressure: 0.5, pointerType, button: 0, buttons: 1, time: 16 * k });
+    ed.pointerDown(at(0));
+    for (let k = 1; k < 10; k++) ed.pointerMove(at(k));
+    ed.pointerUp({ ...at(10), buttons: 0, pressure: 0 });
+    const [s] = ed.board.all();
+    let worst = 0;
+    for (let i = 0; i < s.pts.length; i += 3) {
+      const [x, y] = toScreen(ed.camera, s.pts[i], s.pts[i + 1]);
+      worst = Math.max(worst, Math.abs(Math.hypot(x - 300, y - 300) - 15));
+    }
+    return worst;
+  };
+  assert.ok(off('pen') < 0.05, `pen: ${off('pen')} px off`);
+  assert.ok(off('mouse') > 1, `mouse: ${off('mouse')} px off`);
 });
