@@ -87,6 +87,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   deleted. Other tabs are covered only by the day: a picture
   kept only in another tab's undo for longer comes back without its bytes, drawn as missing
   and asked for (`need`) if the board is shared.
+- The board's canvas is sized in pixels by `Renderer.resize` (the window's `innerWidth` ×
+  `innerHeight`), never in CSS units: on an iPad, `100vh` is taller than the window while
+  Safari's bars show, and the stretched board put the pencil's line off, more so lower down.
 - `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
   live layer (stroke in progress, lasso, selection and its resize and turning handles, eraser, laser) on
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
