@@ -199,7 +199,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   folder, by name and text (`findText`, `boardMatches`). A board's folder is a path,
   `meta.folder` ("School/Maths", cleaned by `normFolder` to what any file system takes), so
   that folders can be directories elsewhere; empty folders are kept in local storage
-  (`whiteboard:folders`); `meta.fav` stars it. Both are written only by `store.setPlace` (one
+  (`whiteboard:folders`); `meta.fav` stars it. *＋ new board* is a dialog (`chooseNewBoard`:
+  kind, colour, paper as radio cards whose CSS pictures take the colour and paper chosen;
+  the last choices kept in `whiteboard:newBoard`) that calls `newBoard`. Both are written only by `store.setPlace` (one
   transaction) and kept by every other save (`metaToPut`'s `library`), like `share` and
   `github`. Every folder and board is drawn once (`fillBoardList`); going into a folder or
   searching only hides and shows (`filterBoardList`). Duplicating is `store.copyBoard` (items

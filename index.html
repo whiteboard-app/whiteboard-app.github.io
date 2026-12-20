@@ -40,13 +40,7 @@
     <button id="libClose" type="button" class="icon" title="back to the board (Esc)" aria-label="back to the board">✕</button>
   </header>
   <div class="row libactions">
-    <button id="newBoard" type="button" title="start an empty white board here">＋ whiteboard</button>
-    <button id="newBlackboard" type="button" title="start an empty blackboard here: dark, with light chalk">＋ blackboard</button>
-    <select id="newPages" title="a new board: infinite, or a notebook of pages" aria-label="a new board's pages">
-      <option value="">infinite</option>
-      <option value="a4">A4 pages</option>
-      <option value="a4-landscape">A4 landscape pages</option>
-    </select>
+    <button id="newBoard" type="button" class="primary" title="start a board here: infinite or of pages, white or black">＋ new board</button>
     <button id="newFolder" type="button" title="make a folder here">＋ folder</button>
     <button id="importBtn" type="button" title="open a board saved as .svg (it goes into this folder)">open file…</button>
     <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
@@ -69,6 +63,31 @@
   <label class="field">branch <input id="libRepoBranch" type="text" spellcheck="false"></label>
   <p id="libRepoInstallNote" class="note" hidden>Not listed? <a id="libRepoInstall" target="_blank" rel="noopener noreferrer">Let the app see more repositories.</a></p>
   <div class="row"><button id="libRepoCancel" type="button">cancel</button><button id="libRepoUse" type="button" class="primary">keep the library there</button></div>
+</dialog>
+
+<dialog id="newDialog" class="dialog newdialog" aria-labelledby="newTitle">
+  <form id="newForm" method="dialog">
+    <h2 id="newTitle">New board</h2>
+    <label class="field">name <input id="newName" type="text" maxlength="200" placeholder="Untitled board" autocomplete="off" spellcheck="false"></label>
+    <fieldset class="cards"><legend>kind</legend>
+      <label class="card" title="as big as you need, in every direction"><input type="radio" name="newKind" value=""><span class="look infinite" aria-hidden="true"></span><span>infinite</span></label>
+      <label class="card" title="a notebook of A4 pages, one under another"><input type="radio" name="newKind" value="a4"><span class="look a4" aria-hidden="true"></span><span>A4 pages</span></label>
+      <label class="card" title="a notebook of A4 pages, on their side"><input type="radio" name="newKind" value="a4-landscape"><span class="look a4l" aria-hidden="true"></span><span>A4 landscape</span></label>
+    </fieldset>
+    <fieldset class="cards"><legend>colour</legend>
+      <label class="card" title="a white board: dark ink"><input type="radio" name="newSurface" value="paper"><span class="look surf-paper" aria-hidden="true"></span><span>white</span></label>
+      <label class="card" title="a blackboard: dark, with light chalk"><input type="radio" name="newSurface" value="blackboard"><span class="look surf-blackboard" aria-hidden="true"></span><span>black</span></label>
+    </fieldset>
+    <fieldset class="cards"><legend>paper</legend>
+      <label class="card"><input type="radio" name="newBg" value="none"><span class="look bg-none" aria-hidden="true"></span><span>plain</span></label>
+      <label class="card"><input type="radio" name="newBg" value="dots"><span class="look bg-dots" aria-hidden="true"></span><span>dots</span></label>
+      <label class="card"><input type="radio" name="newBg" value="grid"><span class="look bg-grid" aria-hidden="true"></span><span>grid</span></label>
+      <label class="card"><input type="radio" name="newBg" value="lines"><span class="look bg-lines" aria-hidden="true"></span><span>lines</span></label>
+    </fieldset>
+    <p id="newWhere" class="note"></p>
+    <p class="note">A board stays infinite or of pages, as it is made; its colour and paper can be changed later (bottom right).</p>
+    <div class="row"><button id="newCancel" type="button">cancel</button><button id="newCreate" type="submit" class="primary">create</button></div>
+  </form>
 </dialog>
 
 <dialog id="moveDialog" class="dialog" aria-label="move to a folder">
