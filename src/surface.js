@@ -17,8 +17,8 @@ export const SURFACES = ['paper', 'blackboard'];
  * quiet colours of frames (slides: their outline, and their name).
  */
 export const LOOK = {
-  paper: { fill: '#fcfbf8', dots: '#c3c9d1', grid: '#dfe4ea', lines: '#cfdbe8', blend: 'multiply', frame: '#9aa5b1', label: '#5f6b78' },
-  blackboard: { fill: '#1e2b27', dots: '#45534f', grid: '#33423d', lines: '#3c4e57', blend: 'screen', frame: '#6d807a', label: '#a9bab4' },
+  paper: { fill: '#fcfbf8', desk: '#e6e3dc', dots: '#c3c9d1', grid: '#dfe4ea', lines: '#cfdbe8', blend: 'multiply', frame: '#9aa5b1', label: '#5f6b78' },
+  blackboard: { fill: '#1e2b27', desk: '#111916', dots: '#45534f', grid: '#33423d', lines: '#3c4e57', blend: 'screen', frame: '#6d807a', label: '#a9bab4' },
 };
 
 export const lookOf = (surface) => LOOK[surface] ?? LOOK.paper;

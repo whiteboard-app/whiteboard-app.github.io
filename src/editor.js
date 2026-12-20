@@ -8,12 +8,13 @@
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeFrame, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, clampZ } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeFrame, makePages, makeItem, transformItem, translate, newId, drawOrder, covers, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, clampZ } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 import { collectMacros, definingBoxes, sameLook } from './math.js';
 import { pageLayout, besideBox } from './pdfin.js';
+import { limitView, fitPage, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, pagesAround, addPage, deletePage, movePage, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -56,6 +57,8 @@ const SHAPE_MIN_PX = 16; // a stroke smaller than this (on screen) is not made a
 const SHAPE_STEP_PX = 8; // a shape's points are this far apart (on screen)
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+/** how many pages can still be added */
+const MAX_PAGES_LEFT = (nb) => Math.max(0, MAX_PAGES - nb.n);
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /** @typedef {import('./board.js').Item} Item */
@@ -127,7 +130,7 @@ export class Editor {
       if (kept.length !== this.selection.size) { this.selection = new Set(kept); this.emit('selection'); }
       this.emit('history');
     });
-    if (camera) this.camera = { ...camera };
+    if (camera) this.camera = this.#limit({ ...camera });
     this.emit('view');
     this.emit('selection');
     this.emit('history');
@@ -139,7 +142,13 @@ export class Editor {
     this.emit('view');
   }
 
-  setCamera(c) { this.camera = c; this.emit('view'); }
+  setCamera(c) { this.camera = this.#limit(c); this.emit('view'); }
+
+  /** On a board of pages, the view keeps near them (pages.js). */
+  #limit(c) {
+    const nb = this.board.pages();
+    return nb && this.width ? limitView(c, nb, this.width, this.height) : c;
+  }
 
   // ---- tools ------------------------------------------------------------------
 
@@ -231,6 +240,8 @@ export class Editor {
         this.gesture = { kind: 'press', item: hit, at: [e.x, e.y], start: [wx, wy] };
         return;
       }
+      const nb = this.board.pages();
+      if (nb && pageAt(nb, wx, wy) < 0) return; // text only on the pages
       this.emit('edit', { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
       return;
     } else if (tool === 'space') {
@@ -259,7 +270,7 @@ export class Editor {
     if (!g) { if (this.tool === 'eraser') this.emit('live'); return; }
     switch (g.kind) {
       case 'pan':
-        this.camera = cam.panBy(this.camera, e.x - g.last[0], e.y - g.last[1]);
+        this.camera = this.#limit(cam.panBy(this.camera, e.x - g.last[0], e.y - g.last[1]));
         g.last = [e.x, e.y];
         this.emit('view');
         return;
@@ -358,7 +369,10 @@ export class Editor {
     if (g.kind === 'draw') {
       if (e) this.#addPoint(g, e, false, true);
       const pts = g.shape ?? g.pts;
-      if (pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts, z: this.board.nextZ() })]);
+      // on a board of pages, ink is kept only on them: cut at their edges
+      const nb = this.board.pages();
+      const pieces = !pts.length ? [] : nb ? clipToPages(pts, nb) : [pts];
+      if (pieces.length) this.board.commit([], pieces.map((p) => makeStroke({ tool: g.tool, color: g.color, size: g.size, pts: p, z: this.board.nextZ() })));
     } else if (g.kind === 'lasso') {
       this.#finishLasso(g.pts);
     } else if (g.kind === 'move' || g.kind === 'scale' || g.kind === 'rotate') {
@@ -823,7 +837,9 @@ export class Editor {
     const total = sized.reduce((s, p) => s + p.w, 0) + gap * (sized.length - 1);
     const tallest = Math.max(...sized.map((p) => p.h));
     const view = cam.viewRect(this.camera, this.width, this.height);
-    const [cx, cy] = at ?? [(view[0] + view[2]) / 2, (view[1] + view[3]) / 2];
+    let [cx, cy] = at ?? [(view[0] + view[2]) / 2, (view[1] + view[3]) / 2];
+    const nb = this.board.pages();
+    if (nb) [cx, cy] = ontoPage(nb, cx, cy);
     let x = cx - total / 2;
     const items = sized.map((p) => {
       const it = makeImage({ ...p, x: r2(x), y: r2(cy - tallest / 2), z: this.board.nextZ() });
@@ -845,6 +861,7 @@ export class Editor {
    */
   insertPages(pages, at = null, names = []) {
     if (!pages.length || this.board.readOnly) return [];
+    if (this.board.pages()) return this.#pdfIntoPages(pages);
     const view = cam.viewRect(this.camera, this.width, this.height);
     const spots = pageLayout(pages, at ?? besideBox(this.board.bounds(), pages[0], view));
     const pictures = pages.map((p, k) => makeImage({ asset: p.asset, w: p.w, h: p.h, ...spots[k], z: this.board.nextZ() }));
@@ -855,6 +872,102 @@ export class Editor {
     this.setTool('lasso');
     this.setSelection(items.map((it) => it.id));
     return items;
+  }
+
+  /**
+   * A PDF's pages on a board of pages: as new pages after the one in view, each picture as
+   * big as the page allows, in its middle. One step; the pictures are selected.
+   */
+  #pdfIntoPages(pages) {
+    let nb = this.board.pages();
+    const after = this.currentPage();
+    const count = Math.min(pages.length, MAX_PAGES_LEFT(nb));
+    if (!count) return [];
+    const step = nb.h + NOTEBOOK_GAP;
+    // what lies after the page in view moves down to make room
+    const below = this.board.all().filter((it) => it.kind !== 'pages' && pageIndexAt(nb, (it.bbox[1] + it.bbox[3]) / 2) > after);
+    const grown = makePages({ ...nb, n: nb.n + count });
+    const pictures = pages.slice(0, count).map((p, k) => {
+      const [x0, y0, x1, y1] = pageRect(grown, after + 1 + k);
+      const f = Math.min((x1 - x0) / p.w, (y1 - y0) / p.h);
+      const w = r2(p.w * f), h = r2(p.h * f);
+      return makeImage({ asset: p.asset, w, h, x: r2((x0 + x1 - w) / 2), y: r2((y0 + y1 - h) / 2), z: this.board.nextZ() });
+    });
+    this.board.commit([nb, ...below], [grown, ...below.map((it) => translate(it, 0, count * step)), ...pictures]);
+    this.setTool('lasso');
+    this.setSelection(pictures.map((it) => it.id));
+    return pictures;
+  }
+
+  // ---- pages ------------------------------------------------------------------
+
+  /** The page in view (the one nearest the middle of the window), or -1 on an infinite board. */
+  currentPage() {
+    const nb = this.board.pages();
+    if (!nb) return -1;
+    const c = this.camera;
+    return pageIndexAt(nb, c.y + this.height / 2 / c.zoom);
+  }
+
+  /**
+   * Make the board one of pages of `format` (pages.js's PAGE_FORMATS), around what is on it,
+   * or of other pages (kept where they are, as many); null: infinite again. One step.
+   */
+  setPages(format) {
+    if (this.board.readOnly) return;
+    const nb = this.board.pages();
+    if (!format) { if (nb) this.board.commit([nb], []); return; }
+    const size = PAGE_FORMATS[format];
+    if (!size) return;
+    if (nb) {
+      if (nb.w === size[0] && nb.h === size[1]) return;
+      this.board.commit([nb], [makePages({ ...nb, w: size[0], h: size[1] })]);
+    } else {
+      this.board.commit([], [makePages({ ...pagesAround(this.board.bounds(), format), z: 0 })]);
+    }
+    this.setCamera(fitPage(this.board.pages(), this.currentPage(), this.width, this.height));
+  }
+
+  /** Add an empty page after the one in view, and show it. */
+  addPage() {
+    const nb = this.board.pages();
+    if (!nb || this.board.readOnly) return;
+    const k = this.currentPage();
+    const change = addPage(nb, k, this.board.all(), { move: translate, remake: makePages });
+    if (!change) return;
+    this.board.commit(change.remove, change.add);
+    this.setCamera(fitPage(this.board.pages(), k + 1, this.width, this.height));
+  }
+
+  /** Delete the page in view with what is on it (undo brings it back). */
+  deletePage() {
+    const nb = this.board.pages();
+    if (!nb || this.board.readOnly) return;
+    const k = this.currentPage();
+    const change = deletePage(nb, k, this.board.all(), { move: translate, remake: makePages });
+    if (!change) return;
+    this.clearSelection();
+    this.board.commit(change.remove, change.add);
+    const now = this.board.pages();
+    this.setCamera(fitPage(now, Math.min(k, now.n - 1), this.width, this.height));
+  }
+
+  /** Move the page in view up (-1) or down (+1) a place, and keep it in view. */
+  movePage(by) {
+    const nb = this.board.pages();
+    if (!nb || this.board.readOnly) return;
+    const k = this.currentPage(), to = Math.max(0, Math.min(nb.n - 1, k + by));
+    if (to === k) return;
+    const change = movePage(nb, k, to, this.board.all(), { move: translate });
+    if (change) this.board.commit(change.remove, change.add);
+    // the view goes with the page
+    this.setCamera({ ...this.camera, y: this.camera.y + (to - k) * (nb.h + NOTEBOOK_GAP) });
+  }
+
+  /** Show page k as wide as the window. */
+  showPage(k) {
+    const nb = this.board.pages();
+    if (nb) this.setCamera(fitPage(nb, Math.max(0, Math.min(nb.n - 1, k)), this.width, this.height));
   }
 
   // ---- selection --------------------------------------------------------------
@@ -875,7 +988,7 @@ export class Editor {
   selectAll() {
     if (this.board.readOnly) return;
     this.setTool('lasso');
-    this.setSelection([...this.board.items.keys()]);
+    this.setSelection([...this.board.items.values()].filter((it) => it.kind !== 'pages').map((it) => it.id));
   }
 
   deleteSelection() {
@@ -1019,12 +1132,12 @@ export class Editor {
   /** A wheel event: scroll pans, Ctrl (or a pinch) zooms around the pointer. */
   wheel({ x, y, dx = 0, dy = 0, ctrl = false, shift = false, deltaMode = 0 }) {
     if (ctrl) {
-      this.camera = cam.zoomAt(this.camera, x, y, cam.wheelZoomFactor(dy, deltaMode));
+      this.camera = this.#limit(cam.zoomAt(this.camera, x, y, cam.wheelZoomFactor(dy, deltaMode)));
     } else {
       const k = deltaMode === 1 ? 16 : deltaMode === 2 ? this.height : 1;
       // Shift turns a plain wheel sideways where the browser does not do so itself
       const [px, py] = shift && !dx ? [dy, 0] : [dx, dy];
-      this.camera = cam.panBy(this.camera, -px * k, -py * k);
+      this.camera = this.#limit(cam.panBy(this.camera, -px * k, -py * k));
     }
     this.emit('view');
   }
@@ -1038,6 +1151,9 @@ export class Editor {
 
   /** Show the selection, or the whole board, whole. */
   zoomToFit() {
+    // a board of pages: the page in view, as wide as the window
+    const nb = this.board.pages();
+    if (nb && !this.selection.size) { this.setCamera(fitPage(nb, this.currentPage(), this.width, this.height)); return; }
     const b = this.selectionBox() ?? this.board.bounds();
     if (!b) { this.setCamera({ x: -this.width / 2, y: -this.height / 2, zoom: 1 }); return; }
     this.setCamera(cam.fit(b, this.width, this.height));

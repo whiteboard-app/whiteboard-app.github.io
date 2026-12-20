@@ -1,7 +1,7 @@
 # whiteboard — project conventions
 
 A static web page (GitHub Pages): an infinite board to write and draw on, in the spirit of
-GoodNotes but without pages. Conventions follow meditor (`~/meditor`), whose palette it
+GoodNotes, or (chosen per board) a notebook of pages. Conventions follow meditor (`~/meditor`), whose palette it
 shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 
 ## Hard constraints
@@ -157,6 +157,25 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   The lasso takes a frame only wholly inside it. Presenting (ui.js) fits `slideCamera`
   between the controls, full screen; following needs nothing more. If the slide shown goes,
   the show goes to the one in its place (`slideAfter`), or ends when there are none.
+- A board of pages (`pages.js`, pure) is one item, `{kind: 'pages', x, y, w, h, n}` (board.js's
+  `makePages`; read by `readItem` within `MAX_PAGES`): n pages of w × h one under another,
+  `NOTEBOOK_GAP` apart. Being an item, adding, deleting and moving pages (`addPage`,
+  `deletePage`, `movePage`: the page and what is on it, by the middle of each item's box,
+  `itemPage`) and turning a board into pages and back (`Editor.setPages`, `pagesAround`) are
+  one commit each with what they move: undone, shared, merged and kept in files like any
+  change. It is not in the index (`Board.#put`: nothing finds it by place, so no lasso,
+  eraser or click), not drawn (`drawOrder`), not in `bounds`, `beyond` or `selectAll`;
+  `transformItem` leaves it as it is. Of two (two peers made pages at once), the smallest id
+  (`Board.pages()`, `notebookOf`). On pages: a finished stroke is cut to them (`clipToPages`),
+  the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
+  the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (the
+  window's middle over the pages), and *fit* is `fitPage`. render.js paints the desk
+  (`LOOK.desk`), the sheets in sight with the paper's pattern clipped to them, the tiles,
+  then a veil of the desk's colour off the pages (`OFF_PAGE_VEIL`: what is there shows
+  faded) and the sheets' edges. The .svg draws the sheets on the desk; `pdfPages` gives the
+  pages (before frames), so the .pdf and the slides' .html are the pages; the thumbnail is
+  the first page. A new board of pages is written with its pages item at once (`newBoard`:
+  no undo step).
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the controls

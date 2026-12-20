@@ -1,0 +1,204 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround } from '../src/pages.js';
+import { Board, makePages, makeStroke, makeText, makeFrame, plain, drawOrder } from '../src/board.js';
+import { Editor } from '../src/editor.js';
+import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
+import { pdfPages } from '../src/pdf.js';
+import { readFileSync, readdirSync } from 'node:fs';
+
+const nb3 = () => makePages({ id: 'pages1', x: 0, y: 0, w: 800, h: 1000, n: 3 });
+const step = 1000 + NOTEBOOK_GAP;
+
+test('pages are a column of equal sheets; a point belongs to the page it is nearest', () => {
+  const nb = nb3();
+  assert.deepEqual(pageRect(nb, 1), [0, step, 800, step + 1000]);
+  assert.equal(pageRects(nb).length, 3);
+  assert.deepEqual(columnBox(nb), [0, 0, 800, 3 * step - NOTEBOOK_GAP]);
+  assert.deepEqual(nb.bbox, columnBox(nb));
+  assert.equal(pageIndexAt(nb, -500), 0);
+  assert.equal(pageIndexAt(nb, 1000 + NOTEBOOK_GAP / 2 - 1), 0, 'the upper half of the gap is page 1’s');
+  assert.equal(pageIndexAt(nb, 1000 + NOTEBOOK_GAP / 2 + 1), 1);
+  assert.equal(pageIndexAt(nb, 1e9), 2);
+  assert.equal(pageAt(nb, 400, 500), 0);
+  assert.equal(pageAt(nb, 400, 1010), -1, 'in the gap');
+  assert.equal(pageAt(nb, 900, 500), -1, 'beside the page');
+  assert.deepEqual(ontoPage(nb, 900, 1010), [800, 1000]);
+  assert.deepEqual(ontoPage(nb, 100, 200), [100, 200]);
+  assert.deepEqual(PAGE_FORMATS.a4, [A4.w, A4.h]);
+  assert.equal(formatOf(makePages({ x: 0, y: 0, w: A4.h, h: A4.w, n: 1 })), 'a4-landscape');
+  assert.equal(formatOf(nb), null);
+  // two (two peers made pages at once): the smallest id, everywhere
+  assert.equal(notebookOf([makePages({ id: 'b', x: 0, y: 0, w: 1, h: 1, n: 1 }), makePages({ id: 'a', x: 0, y: 0, w: 1, h: 1, n: 1 })]).id, 'a');
+  assert.equal(notebookOf([]), null);
+});
+
+test('a stroke is cut at the pages’ edges, the pressure there taken between', () => {
+  const nb = nb3();
+  // from the page out to the right, and back in
+  const pieces = clipToPages([100, 100, 0.2, 1000, 100, 0.8, 1000, 300, 0.8, 100, 300, 0.4], nb);
+  assert.deepEqual(pieces, [[100, 100, 0.2, 800, 100, 0.67], [800, 300, 0.71, 100, 300, 0.4]]);
+  // down across the gap: a piece on each page
+  const down = clipToPages([400, 900, 0.5, 400, 1200, 0.5], nb);
+  assert.deepEqual(down, [[400, 900, 0.5, 400, 1000, 0.5], [400, step, 0.5, 400, 1200, 0.5]]);
+  // wholly off the pages: nothing; a dot on a page: kept
+  assert.deepEqual(clipToPages([900, 100, 0.5, 950, 100, 0.5], nb), []);
+  assert.deepEqual(clipToPages([10, 10, 0.5], nb), [[10, 10, 0.5]]);
+  assert.deepEqual(clipToPages([900, 10, 0.5], nb), []);
+  // wholly on a page: as it was
+  const on = [10, 10, 0.5, 20, 20, 0.6, 30, 10, 0.7];
+  assert.deepEqual(clipToPages(on, nb), [on]);
+});
+
+test('the view keeps near the pages, and a page fits the window’s width', () => {
+  const nb = nb3();
+  const far = limitView({ x: 50000, y: -50000, zoom: 1 }, nb, 1000, 800);
+  assert.deepEqual([far.x + 500, far.y + 400], [800, 0], 'the middle of the window on the pages’ corner');
+  const near = { x: -100, y: 100, zoom: 2 };
+  assert.equal(limitView(near, nb, 1000, 800), near, 'over the pages: unchanged');
+  const f = fitPage(nb, 1, 1000, 800);
+  assert.equal(f.zoom, (1000 - 32) / 800);
+  assert.ok(Math.abs(f.x + 500 / f.zoom - 400) < 1e-9, 'the page in the middle');
+  assert.ok(f.y < step && f.y > step - 20, 'its top at the top');
+});
+
+test('pages for a board that had none cover what is on it', () => {
+  assert.deepEqual(pagesAround(null), { x: -A4.w / 2, y: -A4.h / 2, w: A4.w, h: A4.h, n: 1 });
+  const p = pagesAround([100, 200, 300, 200 + 3000], 'a4');
+  assert.deepEqual([p.x, p.y, p.n], [52, 152, 3]);
+  assert.equal(pagesAround([0, 0, 10, 1e9]).n, MAX_PAGES);
+});
+
+test('the pages item is read like any item, within limits, and is no item to draw, select or find', () => {
+  const nb = nb3();
+  assert.deepEqual(plain(nb), { kind: 'pages', id: 'pages1', x: 0, y: 0, w: 800, h: 1000, n: 3, z: 0 });
+  const back = readItem(plain(nb), 0);
+  assert.deepEqual([back.kind, back.n, back.w], ['pages', 3, 800]);
+  for (const bad of [{ n: 0 }, { n: 1.5 }, { n: MAX_PAGES + 1 }, { w: -1 }, { h: 1e7 }, { x: Infinity }]) assert.equal(readItem({ ...plain(nb), ...bad }, 0), null, JSON.stringify(bad));
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [10, 10, 0.5, 20, 20, 0.5] });
+  const board = new Board([nb, s]);
+  assert.equal(board.pages(), nb);
+  assert.deepEqual(board.query([-1e6, -1e6, 1e6, 1e6]).map((it) => it.id), [s.id], 'not found by place');
+  assert.deepEqual(drawOrder(board.all()).map((it) => it.id), [s.id]);
+  assert.deepEqual(board.bounds(), s.bbox, 'what is on the board, not the pages');
+  board.commit([nb], []);
+  assert.equal(board.pages(), null);
+  board.undo();
+  assert.equal(board.pages().id, nb.id);
+  const ed = new Editor(board);
+  ed.setViewport(1000, 800);
+  ed.selectAll();
+  assert.deepEqual([...ed.selection], [s.id], 'select all leaves the pages out');
+});
+
+test('files keep the pages, and show them as sheets; the .pdf has a page per page', () => {
+  const nb = nb3();
+  const t = makeText({ x: 100, y: step + 100, text: 'two', size: 20, color: '#000000', w: 40, h: 24 });
+  const svg = toSVG([nb, t], { name: 'n' });
+  assert.equal((svg.match(/<rect /g) ?? []).length, 1 + 3, 'the desk and three sheets');
+  const read = fromSVG(svg, { keep: true });
+  assert.equal(notebookOf(read.items)?.n, 3);
+  const pages = pdfPages([nb, t, makeFrame({ x: 0, y: 0, w: 10, h: 10, name: 'f', order: 1 })]);
+  assert.deepEqual(pages.map((p) => [p.y, p.w, p.h, p.name]), [[0, 800, 1000, 'Page 1'], [step, 800, 1000, 'Page 2'], [2 * step, 800, 1000, 'Page 3']]);
+  assert.equal(pdfPages([nb, t], { slides: false }).length, 1, 'a selection is one page');
+});
+
+function notebook(items = [], n = 3) {
+  const ed = new Editor(new Board([makePages({ id: 'nb', x: 0, y: 0, w: 800, h: 1000, n }), ...items]));
+  ed.setViewport(1000, 800);
+  ed.showPage(0);
+  return ed;
+}
+const ink = (y, id) => makeStroke({ id, tool: 'pen', color: '#000000', size: 2, pts: [100, y, 0.5, 200, y, 0.5] });
+const ys = (ed) => Object.fromEntries([...ed.board.items.values()].filter((it) => it.kind === 'stroke').map((it) => [it.id, it.pts[1]]));
+
+test('pages are added, moved and deleted with what is on them, each one undo step', () => {
+  const ed = notebook([ink(100, 'a'), ink(step + 100, 'b'), ink(2 * step + 100, 'c')]);
+  ed.showPage(0);
+  ed.addPage();
+  assert.equal(ed.board.pages().n, 4);
+  assert.equal(ed.currentPage(), 1, 'the new page is shown');
+  assert.deepEqual(ys(ed), { a: 100, b: 2 * step + 100, c: 3 * step + 100 });
+  ed.undo();
+  assert.equal(ed.board.pages().n, 3);
+  assert.deepEqual(ys(ed), { a: 100, b: step + 100, c: 2 * step + 100 });
+  // page 1 (with b) down to the end
+  ed.showPage(1);
+  ed.movePage(1);
+  assert.deepEqual(ys(ed), { a: 100, b: 2 * step + 100, c: step + 100 });
+  assert.equal(ed.currentPage(), 2, 'the view goes with the page');
+  ed.undo();
+  assert.deepEqual(ys(ed), { a: 100, b: step + 100, c: 2 * step + 100 });
+  // delete page 1: b goes, c moves up
+  ed.showPage(1);
+  ed.deletePage();
+  assert.equal(ed.board.pages().n, 2);
+  assert.deepEqual(ys(ed), { a: 100, c: step + 100 });
+  ed.undo();
+  assert.equal(ed.board.pages().n, 3);
+  assert.deepEqual(ys(ed), { a: 100, b: step + 100, c: 2 * step + 100 });
+  // the last page stays: only what is on it goes
+  const one = notebook([ink(100, 'a')], 1);
+  one.deletePage();
+  assert.equal(one.board.pages().n, 1);
+  assert.deepEqual(ys(one), {});
+});
+
+test('on pages, ink is cut at their edges, text is written only on them, pictures land on them', () => {
+  const ed = notebook();
+  ed.setTool('pen');
+  const c = ed.camera, at = (wx, wy) => ({ x: (wx - c.x) * c.zoom, y: (wy - c.y) * c.zoom, pressure: 0.5, pointerType: 'mouse', button: 0, buttons: 1 });
+  ed.pointerDown(at(700, 100));
+  for (let x = 720; x <= 900; x += 20) ed.pointerMove(at(x, 100));
+  ed.pointerUp({ ...at(900, 100), buttons: 0 });
+  const [s] = ed.board.all().filter((it) => it.kind === 'stroke');
+  assert.ok(Math.max(...s.pts.filter((_, i) => i % 3 === 0)) <= 800, 'cut at the edge');
+  let edits = 0;
+  ed.on((k) => { if (k === 'edit') edits++; });
+  ed.setTool('text');
+  ed.pointerDown(at(850, 100));
+  assert.equal(edits, 0, 'beside the page: no text box');
+  ed.pointerDown(at(400, 100));
+  assert.equal(edits, 1);
+  const [pic] = ed.insertImages([{ asset: 'a'.repeat(64), w: 100, h: 100 }], [5000, 5000]);
+  assert.ok(pic.x + pic.w / 2 <= 800 && pic.y + pic.h / 2 <= 3 * step, 'onto the nearest page');
+});
+
+test('an infinite board becomes one of pages around what is on it, and back, in one step each', () => {
+  const ed = new Editor(new Board([ink(100, 'a'), ink(2500, 'b')]));
+  ed.setViewport(1000, 800);
+  ed.setPages('a4');
+  const nb = ed.board.pages();
+  assert.ok(nb.y < 100 && nb.n === 3 && pageRect(nb, 2)[3] > 2500, `${nb.y} ${nb.n}`);
+  ed.setPages('a4-landscape');
+  assert.equal(formatOf(ed.board.pages()), 'a4-landscape');
+  ed.setPages(null);
+  assert.equal(ed.board.pages(), null);
+  ed.undo();
+  ed.undo();
+  assert.equal(formatOf(ed.board.pages()), 'a4');
+  ed.undo();
+  assert.equal(ed.board.pages(), null);
+  assert.deepEqual(ys(ed), { a: 100, b: 2500 }, 'nothing moved');
+});
+
+test('a PDF imported into pages comes in as new pages after the one in view, fitted', () => {
+  const ed = notebook([ink(step + 100, 'b')], 2);
+  ed.showPage(0);
+  const pics = ed.insertPages([{ asset: 'a'.repeat(64), w: 1600, h: 1000 }, { asset: 'b'.repeat(64), w: 400, h: 500 }]);
+  assert.equal(ed.board.pages().n, 4);
+  assert.deepEqual(ys(ed), { b: 3 * step + 100 }, 'what was after moves down');
+  assert.equal(ed.board.all().filter((it) => it.kind === 'frame').length, 0, 'no frames: the pages are the pages');
+  assert.deepEqual([pics[0].w, pics[0].h, pics[0].x], [800, 500, 0], 'as wide as the page');
+  assert.ok(pics[0].y > step && pics[0].y + pics[0].h < step + 1000);
+  assert.deepEqual([pics[1].w, pics[1].h], [800, 1000]);
+  ed.undo();
+  assert.equal(ed.board.pages().n, 2);
+});
+
+test('every module of the page parses (an import that clashes is a SyntaxError only a browser would see)', async () => {
+  for (const f of readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js'))) {
+    try { await import(`../src/${f}`); } catch (e) { assert.ok(!(e instanceof SyntaxError), `${f}: ${e.message}`); }
+  }
+  assert.ok(readFileSync(new URL('../sw.js', import.meta.url), 'utf8').includes("'src/pages.js'"));
+});

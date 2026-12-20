@@ -1,7 +1,8 @@
 // The page: the only module that touches the DOM. It wires the browser's events to the
 // editor, the editor to the renderer, and boards to the browser's storage.
 
-import { Board, makeItem, makeText, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
+import { Board, makeItem, makeText, makePages, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
+import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, formatOf, notebookOf } from './pages.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
@@ -224,10 +225,15 @@ function newMeta(id, name = UNTITLED, surface = 'paper') {
   return { id, name, created: now, updated: now, background: 'dots', surface, camera: centred() };
 }
 
-/** Start an empty board, white (paper) or black (blackboard). */
-async function newBoard(surface) {
+/** Start an empty board, white (paper) or black (blackboard); infinite, or of pages of `format` (pages.js). */
+async function newBoard(surface, format = '') {
   const id = newId();
-  await store.putBoard(newMeta(id, UNTITLED, surface), { create: true });
+  const m = newMeta(id, UNTITLED, surface);
+  const nb = PAGE_FORMATS[format] ? makePages(pagesAround(null, format)) : null;
+  if (nb) m.camera = fitPage(nb, 0, innerWidth, innerHeight);
+  await store.putBoard(m, { create: true });
+  // its pages from the start, not a step undo would take back
+  if (nb) await store.saveChange(m, [], [{ ...plain(nb), v: [0, ''] }]);
   location.hash = hashFor(id);
   toggleBoards(false);
 }
@@ -1243,7 +1249,7 @@ async function exportAs(kind, selection = false) {
       return;
     }
     if (kind === 'html') {
-      if (selection || !slides(items).length) return;
+      if (selection || (!slides(items).length && !notebookOf(items))) return;
       const html = await slideshowHTML(items, { name, surface: surfaceOf() }, await assetURLs(items), macros);
       download(new Blob([html], { type: 'text/html' }), fileName(name, 'html'));
       return;
@@ -1269,7 +1275,7 @@ async function exportAs(kind, selection = false) {
 function presentInTab() {
   if (!meta) return;
   const items = editor.board.all();
-  if (!slides(items).length) return;
+  if (!slides(items).length && !notebookOf(items)) return;
   finishEdit();
   toggleExport(false);
   const tab = window.open(new URL('slides.html', location.href).href, '_blank');
@@ -1333,9 +1339,10 @@ function toggleExport(show = $('exportPanel').hidden) {
 /** The export panel offers the selection only while there is one, and the slides when there are some. */
 function updateExport() {
   $('exportSelection').hidden = !editor.selection.size;
-  const none = !slideList().length;
+  // a board of pages: its pages are the slides
+  const none = !slideList().length && !editor.board.pages();
   $('saveHTML').disabled = $('presentTab').disabled = none;
-  $('saveHTMLNote').textContent = none ? 'no slides yet: draw a frame with the frame tool (F)' : 'a presentation in one file, to open in any browser';
+  $('saveHTMLNote').textContent = none ? 'no slides yet: draw a frame with the frame tool (F)' : editor.board.pages() ? 'the pages as a presentation in one file, to open in any browser' : 'a presentation in one file, to open in any browser';
   $('presentTabNote').textContent = none ? 'no slides yet' : 'the slides as the .html shows them, opened at once';
 }
 
@@ -2364,6 +2371,22 @@ function updateHistory() {
   $('redo').disabled = !editor.board.canRedo;
 }
 
+/** The view bar's pages: the board's kind, and on a board of pages which page is in view. */
+function updatePages() {
+  const nb = editor.board.pages();
+  const ro = readOnly();
+  $('pages').value = nb ? formatOf(nb) ?? 'a4' : '';
+  $('pages').disabled = ro;
+  $('pageBar').hidden = !nb;
+  if (!nb) return;
+  const k = editor.currentPage();
+  $('pageNo').textContent = `${k + 1} / ${nb.n}`;
+  $('pageUp').disabled = ro || k === 0;
+  $('pageDown').disabled = ro || k === nb.n - 1;
+  $('pageAdd').disabled = ro || nb.n >= MAX_NOTEBOOK_PAGES;
+  $('pageDel').disabled = ro;
+}
+
 function updateZoom() {
   $('zoomLabel').textContent = `${Math.round(editor.camera.zoom * 100)} %`;
 }
@@ -2838,6 +2861,8 @@ function onKeyDown(e) {
     return;
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
+  // a board of pages: the page before or after
+  if ((e.key === 'PageDown' || e.key === 'PageUp') && editor.board.pages()) return act(() => editor.showPage(editor.currentPage() + (e.key === 'PageDown' ? 1 : -1)));
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
   if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false); toggleSlides(false); return act(() => editor.clearSelection()); }
   const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', i: 'space', f: 'frame', k: 'laser' };
@@ -2914,7 +2939,7 @@ export function start() {
   };
   editor.on((kind, data) => {
     if (kind === 'view') {
-      renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); if (renaming) placeRename();
+      renderer.request(); updateZoom(); updatePages(); scheduleViewSave(); if (editing) placeEditor(); if (renaming) placeRename();
       // looking around while following: no longer following
       if (following && editor.camera !== followCam) stopFollowing();
       // a presenter's view at once (the others follow it); anyone else's, for a click on
@@ -2936,6 +2961,7 @@ export function start() {
       }
       if (!$('slidesPanel').hidden) fillSlides();
       slidesChanged();
+      updatePages();
     }
     else if (kind === 'edit') startEdit(data);
     else if (kind === 'rename') startRename(data.item);
@@ -2967,8 +2993,25 @@ export function start() {
   addEventListener('blur', () => { editor.spacePan = false; updateCursor(); });
 
   $('boardsBtn').addEventListener('click', () => toggleBoards());
-  $('newBoard').addEventListener('click', () => newBoard('paper'));
-  $('newBlackboard').addEventListener('click', () => newBoard('blackboard'));
+  $('newBoard').addEventListener('click', () => newBoard('paper', $('newPages').value));
+  $('newBlackboard').addEventListener('click', () => newBoard('blackboard', $('newPages').value));
+  $('pages').addEventListener('change', (e) => {
+    finishEdit();
+    const had = editor.board.pages();
+    editor.setPages(e.target.value || null);
+    if (had && !editor.board.pages()) toast('The board is infinite again; undo gives the pages back.');
+    updatePages();
+  });
+  $('pageAdd').addEventListener('click', () => { finishEdit(); editor.addPage(); });
+  $('pageDel').addEventListener('click', () => {
+    finishEdit();
+    const k = editor.currentPage();
+    editor.deletePage();
+    toast(`Page ${k + 1} deleted: undo (Ctrl+Z, or a two-finger tap) brings it back.`);
+  });
+  $('pageUp').addEventListener('click', () => { finishEdit(); editor.movePage(-1); });
+  $('pageDown').addEventListener('click', () => { finishEdit(); editor.movePage(1); });
+  $('pageNo').addEventListener('click', () => editor.showPage(editor.currentPage()));
   $('boardSearch').addEventListener('input', filterBoardList);
   $('boardSearch').addEventListener('keydown', openFirstFound);
   $('surface').addEventListener('change', (e) => setSurface(e.target.value));
