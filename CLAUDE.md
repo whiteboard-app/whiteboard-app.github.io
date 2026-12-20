@@ -169,7 +169,12 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (`Board.pages()`, `notebookOf`). On pages: a finished stroke is cut to them (`clipToPages`),
   the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
   the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (zoomed out
-  no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`. render.js paints the desk
+  no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`.
+  The pages pane (ui.js, ▤; wanted or not in `whiteboard:pagePane`) lists a picture of each
+  page (`Renderer.thumbnail` of its `pageRect`), drawn for those in sight (an
+  IntersectionObserver) when the pages a change touched (`pagesOf`) go stale; while it shows,
+  `Editor.setInset` keeps the pages clear of it: `limitView` and `fitPage` see the room right
+  of it as the window (`intoArea` / `outOfArea`, `pageCamera`). render.js paints the desk
   (`LOOK.desk`), the sheets in sight with the paper's pattern clipped to them, the tiles,
   then a veil of the desk's colour off the pages (`OFF_PAGE_VEIL`: what is there shows
   faded) and the sheets' edges. The .svg draws the sheets on the desk; `pdfPages` gives the

@@ -109,7 +109,9 @@ no installation, no account; your boards stay in your browser.
   *A4 pages* choice at the bottom right. Ink is kept only on the pages: a stroke that runs off
   one is cut at its edge, text is written only on them, and pictures land on them; what lies
   off them (from before) stays, faded. The view stays on the pages (zoomed out at most to a page as wide as the window), and *fit* (`Shift+1`)
-  shows the page you are on as wide as the window. Beside it: which page you are on (click:
+  shows the page you are on as wide as the window. Beside it: ▤ shows the pages in a pane on
+  the left, a small picture of each (click one to go to it; the board's pages move over to
+  make room, and the pane stays open for boards of pages until ▤ closes it), which page you are on (click:
   that page, as wide as the window; `PageUp` / `PageDown`: the page before or after), ↑ and ↓
   to move the page, *＋ page* to add an empty one after it and *− page* to delete it with what
   is on it; each is one step, undone at once. Saved as .pdf, the pages are its pages; as

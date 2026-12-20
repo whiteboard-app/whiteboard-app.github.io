@@ -545,20 +545,21 @@ export class Renderer {
    * altogether without `text` (for a browser that will not let a canvas holding them be
    * read). `complete`: nothing was left out for being still loading (it is being loaded now,
    * for the next picture).
+   * `box`, `w` × `h`, `pad`: another part of the board (a page, for the pages pane), at
+   * another size; `canvas`: drawn on that one (made that size) rather than a new one.
    * @returns {{canvas: HTMLCanvasElement, complete: boolean}}
    */
-  thumbnail({ dpr = 2, text = true } = {}) {
-    const canvas = document.createElement('canvas');
-    canvas.width = THUMB_W * dpr;
-    canvas.height = THUMB_H * dpr;
+  thumbnail({ dpr = 2, text = true, box = null, w = THUMB_W, h = THUMB_H, pad = undefined, canvas = document.createElement('canvas') } = {}) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = lookOf(this.surface).fill;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const { board } = this.editor;
     // a board of pages: its first page
     const nb = board.pages();
-    const box = nb ? pageRect(nb, 0) : board.bounds();
-    const fit = thumbFit(box);
+    box ??= nb ? pageRect(nb, 0) : board.bounds();
+    const fit = thumbFit(box, w, h, pad);
     if (!fit) return { canvas, complete: true };
     const s = fit.scale * dpr;
     ctx.setTransform(s, 0, 0, s, fit.tx * dpr, fit.ty * dpr);

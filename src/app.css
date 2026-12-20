@@ -532,6 +532,25 @@ body.stacked .followbar:not([hidden]) ~ .updatebar { top: 160px; }
   font-weight: 500;
 }
 
+/* the pages of a board of pages, side by side with it */
+.pagepane {
+  top: var(--top-room, 64px); bottom: var(--bar-room, 60px); left: 12px;
+  width: 136px; padding: 6px; display: block; overflow-y: auto; overscroll-behavior: contain;
+}
+.pagepane[hidden] { display: none; }
+.pagethumbs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.pagethumbs button {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%;
+  padding: 4px; border: 0; border-radius: 8px; background: none; color: var(--ink-faint); font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pagethumbs button:hover { background: var(--panel); }
+.pagethumbs canvas { display: block; width: 100%; height: auto; border: 1px solid var(--rule-soft); border-radius: 3px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.pagethumbs li.current button { background: var(--accent-soft); color: var(--ink); }
+.pagethumbs li.current canvas { border-color: var(--accent); }
+body.slideshow .pagepane { display: none !important; }
+@media (max-width: 600px) { .pagepane { width: 92px; padding: 4px; } }
+
 .slidespanel {
   top: auto; bottom: var(--bar-room, 60px); left: auto; right: 12px;
   width: 300px; max-width: calc(100vw - 24px); max-height: calc(100vh - var(--bar-room, 60px) - 72px);

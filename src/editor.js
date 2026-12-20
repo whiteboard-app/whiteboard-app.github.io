@@ -14,7 +14,7 @@ import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 import { collectMacros, definingBoxes, sameLook } from './math.js';
 import { pageLayout, besideBox } from './pdfin.js';
-import { limitView, fitPage, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, pagesAround, addPage, deletePage, movePage, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
+import { limitView, fitPage, intoArea, outOfArea, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, pagesAround, addPage, deletePage, movePage, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -73,6 +73,8 @@ export class Editor {
     /** @type {cam.Camera} */
     this.camera = { x: 0, y: 0, zoom: 1 };
     this.width = 800;
+    /** screen pixels on the left kept clear of pages (setInset) */
+    this.left = 0;
     this.height = 600;
     this.tool = 'pen';
     this.styles = {
@@ -144,10 +146,32 @@ export class Editor {
 
   setCamera(c) { this.camera = this.#limit(c); this.emit('view'); }
 
-  /** On a board of pages, the view keeps near them (pages.js). */
+  /**
+   * The screen pixels on the left that the board's pages keep clear of (the pages pane, ui.js):
+   * on a board of pages, the view is limited and pages fitted in the window less them.
+   */
+  setInset(left) {
+    left = Math.max(0, Math.min(this.width / 2, left || 0));
+    if (left === this.left) return;
+    const nb = this.board.pages();
+    // a page shown as wide as the window was: as wide as the room left now
+    const fitted = nb && this.width && Math.abs(this.camera.zoom - fitPage(nb, 0, this.width - this.left, this.height).zoom) < 1e-6 * this.camera.zoom;
+    const cy = this.camera.y + this.height / 2 / this.camera.zoom;
+    this.left = left;
+    if (fitted) this.setCamera(this.pageCamera(nb, this.currentPage(), { top: false, cy }));
+    else this.setCamera(this.camera);
+  }
+
+  /** On a board of pages, the view keeps on them (pages.js), right of the inset. */
   #limit(c) {
     const nb = this.board.pages();
-    return nb && this.width ? limitView(c, nb, this.width, this.height) : c;
+    if (!nb || !this.width) return c;
+    return outOfArea(limitView(intoArea(c, this.left), nb, this.width - this.left, this.height), this.left);
+  }
+
+  /** A camera showing page k of `nb` as wide as the room right of the inset (`fitPage`'s options). */
+  pageCamera(nb, k, opts) {
+    return outOfArea(fitPage(nb, k, this.width - this.left, this.height, opts), this.left);
   }
 
   // ---- tools ------------------------------------------------------------------
@@ -925,7 +949,7 @@ export class Editor {
     } else {
       this.board.commit([], [makePages({ ...pagesAround(this.board.bounds(), format), z: 0 })]);
     }
-    this.setCamera(fitPage(this.board.pages(), this.currentPage(), this.width, this.height));
+    this.setCamera(this.pageCamera(this.board.pages(), this.currentPage()));
   }
 
   /** Add an empty page after the one in view, and show it. */
@@ -936,7 +960,7 @@ export class Editor {
     const change = addPage(nb, k, this.board.all(), { move: translate, remake: makePages });
     if (!change) return;
     this.board.commit(change.remove, change.add);
-    this.setCamera(fitPage(this.board.pages(), k + 1, this.width, this.height));
+    this.setCamera(this.pageCamera(this.board.pages(), k + 1));
   }
 
   /** Delete the page in view with what is on it (undo brings it back). */
@@ -949,7 +973,7 @@ export class Editor {
     this.clearSelection();
     this.board.commit(change.remove, change.add);
     const now = this.board.pages();
-    this.setCamera(fitPage(now, Math.min(k, now.n - 1), this.width, this.height));
+    this.setCamera(this.pageCamera(now, Math.min(k, now.n - 1)));
   }
 
   /** Move the page in view up (-1) or down (+1) a place, and keep it in view. */
@@ -967,7 +991,7 @@ export class Editor {
   /** Show page k as wide as the window. */
   showPage(k) {
     const nb = this.board.pages();
-    if (nb) this.setCamera(fitPage(nb, Math.max(0, Math.min(nb.n - 1, k)), this.width, this.height));
+    if (nb) this.setCamera(this.pageCamera(nb, Math.max(0, Math.min(nb.n - 1, k))));
   }
 
   // ---- selection --------------------------------------------------------------
@@ -1153,7 +1177,7 @@ export class Editor {
   zoomToFit() {
     // a board of pages: the page in view, as wide as the window
     const nb = this.board.pages();
-    if (nb && !this.selection.size) { this.setCamera(fitPage(nb, this.currentPage(), this.width, this.height)); return; }
+    if (nb && !this.selection.size) { this.setCamera(this.pageCamera(nb, this.currentPage())); return; }
     const b = this.selectionBox() ?? this.board.bounds();
     if (!b) { this.setCamera({ x: -this.width / 2, y: -this.height / 2, zoom: 1 }); return; }
     this.setCamera(cam.fit(b, this.width, this.height));

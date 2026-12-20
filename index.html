@@ -162,6 +162,7 @@
     <option value="a4-landscape">A4 landscape</option>
   </select>
   <span id="pageBar" class="pagebar" hidden>
+    <button id="pagePaneBtn" type="button" class="icon" title="the pages, side by side with the board" aria-label="show the pages in a pane" aria-expanded="false" aria-controls="pagePane">▤</button>
     <button id="pageUp" type="button" class="icon" title="move this page up" aria-label="move this page up">↑</button>
     <button id="pageNo" type="button" class="zoomlabel" title="this page, as wide as the window (PageUp, PageDown: the page before, after)">1 / 1</button>
     <button id="pageDown" type="button" class="icon" title="move this page down" aria-label="move this page down">↓</button>
@@ -174,6 +175,10 @@
   <button id="zoomFit" type="button" title="show the whole board, or the selection (Shift+1)">fit</button>
   <button id="slidesBtn" type="button" title="the slides: the board's frames, in order; present them" aria-expanded="false" aria-controls="slidesPanel">slides</button>
 </div>
+
+<nav id="pagePane" class="float pagepane" aria-label="pages" hidden>
+  <ol id="pageThumbs" class="pagethumbs"></ol>
+</nav>
 
 <section id="slidesPanel" class="float panel slidespanel" hidden aria-label="slides">
   <div class="row"><button id="slidesPresent" type="button" class="primary" title="show the slides one by one, full screen (→ next, ← back, Esc to end)">present</button></div>

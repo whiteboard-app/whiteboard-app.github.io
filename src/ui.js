@@ -2,7 +2,7 @@
 // editor, the editor to the renderer, and boards to the browser's storage.
 
 import { Board, makeItem, makeText, makePages, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
-import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, formatOf, notebookOf } from './pages.js';
+import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, formatOf, notebookOf, pageRect, pagesOf } from './pages.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
@@ -33,7 +33,7 @@ import { findText, boardMatches, fold } from './boardlist.js';
 import { SORTS, normFolder, cleanSegment, folderOf, parentOf, folderName, crumbs, isWithin, allFolders, subfolders, sortBoards, countIn, movedFolder, copyName } from './library.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
-import { barFitsTop, leftRoom, roomAbove } from './layout.js';
+import { barFitsTop, leftRoom, roomAbove, GAP } from './layout.js';
 import { slides, step, slideCamera, slideIn, slideAfter, slideMoved } from './frames.js';
 import { isPDF, namedPDF, pageRaster, pageName, MAX_PAGES } from './pdfin.js';
 
@@ -232,7 +232,7 @@ async function newBoard(surface, format = '') {
   const id = newId();
   const m = { ...newMeta(id, UNTITLED, surface), ...placeHere() };
   const nb = PAGE_FORMATS[format] ? makePages(pagesAround(null, format)) : null;
-  if (nb) m.camera = fitPage(nb, 0, innerWidth, innerHeight);
+  if (nb) m.camera = editor.pageCamera(nb, 0);
   await store.putBoard(m, { create: true });
   // its pages from the start, not a step undo would take back
   if (nb) await store.saveChange(m, [], [{ ...plain(nb), v: [0, ''] }]);
@@ -252,6 +252,7 @@ function applySurface() {
   applyTheme(s);
   $('surface').value = s;
   renderer.invalidateAll();
+  paneAllStale();
   if (editing) editing.el.style.color = shown(editing.color);
   updateToolbar();
 }
@@ -307,11 +308,13 @@ async function openBoard(id) {
     else fetchMissing(change.added);
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
+    paneChanged(change);
     scheduleSave();
     scheduleThumb();
   });
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
   applySurface();
+  paneKey = ''; // the pane's pictures are another board's
   editor.setBoard(board, m.camera ?? centred());
   macros = collectMacros(board.items.values());
   renderer.setMacros(macros);
@@ -1760,6 +1763,7 @@ function startShow(from = null) {
   // the tools left while presenting: pen, highlighter, eraser, laser
   if (!['pen', 'highlighter', 'eraser', 'laser'].includes(tool)) editor.setTool(readOnly() ? 'laser' : 'pen');
   document.body.classList.add('slideshow');
+  updatePagePane();
   renderer.labels = false; // the slides' names are not shown on them
   $('slideBar').hidden = false;
   const el = document.documentElement;
@@ -1815,6 +1819,7 @@ function stopShow() {
   const { tool } = show;
   show = null;
   document.body.classList.remove('slideshow');
+  updatePagePane();
   renderer.labels = true;
   renderer.request();
   $('slideBar').hidden = true;
@@ -3074,13 +3079,189 @@ function updatePages() {
   $('pages').value = nb ? formatOf(nb) ?? 'a4' : '';
   $('pages').disabled = ro;
   $('pageBar').hidden = !nb;
+  syncPagePane();
   if (!nb) return;
   const k = editor.currentPage();
   $('pageNo').textContent = `${k + 1} / ${nb.n}`;
+  paneCurrent(k);
   $('pageUp').disabled = ro || k === 0;
   $('pageDown').disabled = ro || k === nb.n - 1;
   $('pageAdd').disabled = ro || nb.n >= MAX_NOTEBOOK_PAGES;
   $('pageDel').disabled = ro;
+}
+
+// ---- the pages pane --------------------------------------------------------------
+
+/** local storage: '1' while the pages pane is wanted (it shows on boards of pages) */
+const PAGE_PANE = 'whiteboard:pagePane';
+/** a page's picture is drawn this long after the last change to it */
+const PANE_DRAW_MS = 400;
+/** pages drawn at a time before the page gets its turn again */
+const PANE_BATCH = 4;
+
+let pagePaneWanted = (() => { try { return localStorage.getItem(PAGE_PANE) === '1'; } catch { return false; } })();
+/** what the pages' pictures were made for: the pages' place, size and number, and the surface */
+let paneKey = '';
+/** pages whose pictures are to be drawn again, and those in (or near) sight in the pane */
+const paneStale = new Set();
+const paneSeen = new Set();
+/** pages drawn with something still loading (a picture, a text box): drawn again a little later */
+const paneLater = new Set();
+let paneTimer = 0, laterTimer = 0;
+let paneTries = 0;
+let paneObserver = null;
+let paneAt = -1;
+
+const paneShown = () => !$('pagePane').hidden;
+/** Where the pane ends, and the board's room begins (screen pixels). */
+const paneRight = () => $('pagePane').getBoundingClientRect().right + GAP;
+
+function togglePagePane(open = !pagePaneWanted) {
+  pagePaneWanted = open;
+  try { localStorage.setItem(PAGE_PANE, open ? '1' : '0'); } catch { /* only for now */ }
+  updatePagePane();
+}
+
+/** Whether the pane is to be shown: wanted, on a board of pages, not presenting. */
+const paneWanted = () => pagePaneWanted && !!editor.board.pages() && !show;
+
+/** Show or hide the pages pane as it is wanted, and keep the board's pages clear of it. */
+function updatePagePane() {
+  const on = paneWanted();
+  $('pagePaneBtn').setAttribute('aria-expanded', String(on));
+  $('pagePaneBtn').setAttribute('aria-pressed', String(on));
+  $('pagePane').hidden = !on;
+  if (!on) {
+    paneKey = '';
+    paneAt = -1;
+    $('pageThumbs').replaceChildren();
+    paneSeen.clear();
+    paneStale.clear();
+    paneLater.clear();
+    editor.setInset(0);
+    return;
+  }
+  fillPagePane();
+  editor.setInset(paneRight());
+}
+
+/** On a change of the board's pages: the pane shown or hidden, or made again for other pages. */
+function syncPagePane() {
+  if (paneWanted() !== paneShown()) { updatePagePane(); return; }
+  if (paneShown()) fillPagePane();
+}
+
+/** A picture's slot for each page, made again only when the pages are other ones. */
+function fillPagePane() {
+  const nb = editor.board.pages();
+  const key = nb ? `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface}` : '';
+  if (key === paneKey) return;
+  paneKey = key;
+  paneAt = -1;
+  paneSeen.clear();
+  paneStale.clear();
+  paneObserver ??= new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const k = Number(e.target.dataset.k);
+      if (e.isIntersecting) paneSeen.add(k); else paneSeen.delete(k);
+    }
+    schedulePane(0);
+  }, { root: $('pagePane'), rootMargin: '300px 0px' });
+  paneObserver.disconnect();
+  const items = [];
+  for (let k = 0; k < nb.n; k++) {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.k = String(k);
+    b.title = `page ${k + 1}`;
+    const c = document.createElement('canvas');
+    // the page's shape before it is drawn
+    c.width = 120;
+    c.height = Math.round((120 * nb.h) / nb.w);
+    const n = document.createElement('span');
+    n.textContent = String(k + 1);
+    b.append(c, n);
+    li.append(b);
+    items.push(li);
+    paneStale.add(k);
+    paneObserver.observe(b);
+  }
+  $('pageThumbs').replaceChildren(...items);
+  paneCurrent(editor.currentPage());
+}
+
+/** Mark the page in view in the pane, and keep it in sight there. */
+function paneCurrent(k) {
+  if (!paneShown() || k === paneAt) return;
+  const list = $('pageThumbs').children;
+  list[paneAt]?.classList.remove('current');
+  paneAt = k;
+  const li = list[k];
+  if (!li) return;
+  li.classList.add('current');
+  li.querySelector('button').setAttribute('aria-current', 'page');
+  for (const o of list) if (o !== li) o.querySelector('button').removeAttribute('aria-current');
+  li.scrollIntoView({ block: 'nearest' });
+}
+
+/** The pages a change touched are drawn again (all of them if the pages themselves changed). */
+function paneChanged(change) {
+  if (!paneShown()) return;
+  const nb = editor.board.pages();
+  if (!nb) return;
+  for (const it of [...change.removed, ...change.added]) {
+    if (it.kind === 'pages') { syncPagePane(); paneAllStale(); return; }
+    if (!it.bbox) continue;
+    const [a, b] = pagesOf(nb, it.bbox);
+    for (let k = a; k <= b; k++) paneStale.add(k);
+  }
+  schedulePane();
+}
+
+function paneAllStale() {
+  if (!paneShown()) return;
+  const nb = editor.board.pages();
+  if (!nb) return;
+  if (paneKey !== `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface}`) { fillPagePane(); return; }
+  for (let k = 0; k < nb.n; k++) paneStale.add(k);
+  schedulePane();
+}
+
+function schedulePane(ms = PANE_DRAW_MS) {
+  clearTimeout(paneTimer);
+  paneTimer = setTimeout(drawPane, ms);
+}
+
+/** Draw the pages in sight whose pictures are out of date, a few at a time. */
+function drawPane() {
+  const nb = editor.board.pages();
+  if (!paneShown() || !nb) return;
+  const list = $('pageThumbs').children;
+  const dpr = devicePixelRatio || 1;
+  let drawn = 0;
+  // the page in view and those near it first
+  const todo = [...paneSeen].filter((k) => paneStale.has(k)).sort((a, b) => Math.abs(a - paneAt) - Math.abs(b - paneAt));
+  for (const k of todo) {
+    if (drawn >= PANE_BATCH) break;
+    const canvas = list[k]?.querySelector('canvas');
+    if (!canvas || k >= nb.n) { paneStale.delete(k); continue; }
+    const w = canvas.clientWidth || 120;
+    const h = (w * nb.h) / nb.w;
+    const { complete } = renderer.thumbnail({ box: pageRect(nb, k), w, h, pad: 0, dpr, canvas });
+    paneStale.delete(k);
+    if (!complete) paneLater.add(k);
+    drawn++;
+  }
+  if (todo.length > drawn) schedulePane(16);
+  else if (paneLater.size && !laterTimer && paneTries++ < 20) {
+    laterTimer = setTimeout(() => {
+      laterTimer = 0;
+      for (const k of paneLater) paneStale.add(k);
+      paneLater.clear();
+      drawPane();
+    }, 500);
+  } else if (!paneLater.size) paneTries = 0;
 }
 
 function updateZoom() {
@@ -3167,6 +3348,7 @@ function updateMacros() {
   if (sameMacros(m, macros)) return;
   macros = m;
   renderer.setMacros(m);
+  paneAllStale();
 }
 
 /**
@@ -3612,6 +3794,14 @@ function layout() {
   document.body.style.setProperty('--zoom-room', `${zoomRoom}px`);
   const b = box(bar);
   document.body.style.setProperty('--bar-room', `${b && b.top > innerHeight / 2 ? roomAbove(innerHeight, b.top) : zoomRoom}px`);
+  // the pages pane: below what is at the top on the left, and the board's pages beside it
+  let top = 12;
+  for (const el of [tl, low ? null : bar, tr]) {
+    const e = el && box(el);
+    if (e && e.left < 160 && e.top < innerHeight / 2) top = Math.max(top, e.bottom + GAP);
+  }
+  document.body.style.setProperty('--top-room', `${Math.round(top)}px`);
+  if (paneShown()) editor.setInset(paneRight());
   // the slide shown is fitted between the controls
   if (show && low !== was) showSlide();
 }
@@ -3718,6 +3908,13 @@ export function start() {
   $('pageUp').addEventListener('click', () => { finishEdit(); editor.movePage(-1); });
   $('pageDown').addEventListener('click', () => { finishEdit(); editor.movePage(1); });
   $('pageNo').addEventListener('click', () => editor.showPage(editor.currentPage()));
+  $('pagePaneBtn').addEventListener('click', () => togglePagePane());
+  $('pageThumbs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-k]');
+    if (!b) return;
+    finishEdit();
+    editor.showPage(Number(b.dataset.k));
+  });
   $('boardSearch').addEventListener('input', filterBoardList);
   $('boardSearch').addEventListener('keydown', openFirstFound);
   $('libClose').addEventListener('click', () => toggleBoards(false));
