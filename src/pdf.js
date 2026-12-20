@@ -15,6 +15,9 @@ import { drawOrder, textRoom } from './board.js';
 import { boardBox, HIGHLIGHT_OPACITY, FRAME_LABEL, FRAME_LABEL_GAP } from './svgfile.js';
 import { lookOf, inkOn, highlightSplit } from './surface.js';
 import { slides } from './frames.js';
+import { notebookOf, pageRects } from './pages.js';
+
+const r2 = (v) => Math.round(v * 100) / 100;
 
 const te = new TextEncoder();
 const MAX_PT = 14400; // the largest page a PDF reader must take: 200 inches
@@ -65,11 +68,15 @@ export function pageScale(w, h) {
 }
 
 /**
- * The pages: with `slides`, one per frame, in slide order (frames.js), when there are frames;
- * else one around all of `items` (svgfile.js's boardBox).
+ * The pages: with `slides`, on a board of pages its pages (pages.js), else one per frame, in
+ * slide order (frames.js), when there are frames; else one around all of `items` (svgfile.js's
+ * boardBox).
  * @returns {{x: number, y: number, w: number, h: number, name?: string, frame?: string}[]}
  */
 export function pdfPages(items, { slides: bySlide = true } = {}) {
+  // a board of pages: its pages, whatever frames are on them
+  const nb = bySlide ? notebookOf(items) : null;
+  if (nb) return pageRects(nb).map(([x0, y0, x1, y1], k) => ({ x: x0, y: y0, w: r2(x1 - x0), h: r2(y1 - y0), name: `Page ${k + 1}` }));
   const list = bySlide ? slides(items) : [];
   if (list.length) return list.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, name: f.name, frame: f.id }));
   const [x, y, w, h] = boardBox(items);

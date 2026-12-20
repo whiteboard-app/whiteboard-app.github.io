@@ -286,6 +286,9 @@ button.mode { padding: 3px 8px; }
 
 .zoombar { bottom: 12px; right: 12px; max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .zoombar select { min-height: 32px; margin-right: 4px; }
+/* a board of pages: which page, and moving, adding and deleting them */
+.pagebar { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; padding-right: 6px; border-right: 1px solid var(--rule-soft); }
+.pagebar[hidden] { display: none; }
 .zoomlabel { min-width: 62px; font-variant-numeric: tabular-nums; }
 
 /* ---- boards panel ----------------------------------------------------------- */

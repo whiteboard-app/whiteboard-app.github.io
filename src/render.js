@@ -26,6 +26,7 @@ import { viewRect } from './camera.js';
 import { HIGHLIGHT_OPACITY, textXHTML, TEXT_CSS, TEXT_FONT, FRAME_LABEL } from './svgfile.js';
 import { lookOf, inkOn, highlightOn, highlightSplit } from './surface.js';
 import { drawOrder, textRoom } from './board.js';
+import { pageRect, pageIndexAt } from './pages.js';
 import { macrosUsed } from './math.js';
 import { LASER_FADE_MS } from './editor.js';
 import { thumbFit, THUMB_W, THUMB_H } from './boardlist.js';
@@ -35,6 +36,8 @@ import { jpegInfo } from './pdf.js';
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most, besides those on screen now
 const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next frame
+/** how much of the desk's colour covers what lies off the pages of a board of pages */
+const OFF_PAGE_VEIL = 0.75;
 const PICTURE_BYTES = 256 * 2 ** 20; // decoded pictures kept, besides those just drawn
 
 /** @typedef {import('./board.js').Item} Item */
@@ -552,7 +555,9 @@ export class Renderer {
     ctx.fillStyle = lookOf(this.surface).fill;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const { board } = this.editor;
-    const box = board.bounds();
+    // a board of pages: its first page
+    const nb = board.pages();
+    const box = nb ? pageRect(nb, 0) : board.bounds();
     const fit = thumbFit(box);
     if (!fit) return { canvas, complete: true };
     const s = fit.scale * dpr;
@@ -734,9 +739,24 @@ export class Renderer {
     this.frame++;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = lookOf(this.surface).fill;
+    const nb = editor.board.pages();
+    const look = lookOf(this.surface);
+    // a board of pages: the sheets in sight, and the paper's pattern only on them
+    const sheets = nb ? this.#sheets(nb, viewRect(c, W / dpr, H / dpr)) : null;
+    ctx.fillStyle = nb ? look.desk : look.fill;
     ctx.fillRect(0, 0, W, H);
-    this.#drawBackground(scale);
+    if (sheets) {
+      ctx.save();
+      ctx.setTransform(scale, 0, 0, scale, -c.x * scale, -c.y * scale);
+      ctx.beginPath();
+      for (const [x0, y0, x1, y1] of sheets) ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillStyle = look.fill;
+      ctx.fill();
+      ctx.clip();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.#drawBackground(scale);
+      ctx.restore();
+    } else this.#drawBackground(scale);
 
     // the board, in tiles
     const level = Math.ceil(Math.log2(scale) - 1e-9);
@@ -773,13 +793,35 @@ export class Renderer {
     }
     this.#evict();
 
-    // on top: what is being done
     ctx.setTransform(scale, 0, 0, scale, -c.x * scale, -c.y * scale);
+    // off the pages, what is there shows faded; the pages' edges
+    if (sheets) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(view[0] - 1, view[1] - 1, view[2] - view[0] + 2, view[3] - view[1] + 2);
+      for (const [x0, y0, x1, y1] of sheets) ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.globalAlpha = OFF_PAGE_VEIL;
+      ctx.fillStyle = look.desk;
+      ctx.fill('evenodd');
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = look.frame;
+      ctx.lineWidth = dpr / scale;
+      for (const [x0, y0, x1, y1] of sheets) ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+    }
+    // on top: what is being done
     prepare(ctx);
     this.#drawLive(c.zoom);
     if (this.editor.pruneLasers(performance.now())) more = true;
     this.#trimBitmaps();
     if (more) this.request();
+  }
+
+  /** The pages that `view` (world) shows, as rectangles. */
+  #sheets(nb, view) {
+    const out = [];
+    for (let k = pageIndexAt(nb, view[1]); k <= pageIndexAt(nb, view[3]); k++) out.push(pageRect(nb, k));
+    return out;
   }
 
   /** Stand in for a tile not drawn yet with a coarser one that is. */

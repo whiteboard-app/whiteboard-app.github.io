@@ -1,0 +1,214 @@
+// A board of pages, like a notebook: a column of equal pages, one under another.
+//
+// The pages are one item on the board (board.js's `makePages`: where the first page is, the
+// pages' size and how many there are), so that adding, deleting and moving pages is a change
+// like any other: undone in one step with what it moved, shared, merged and kept in files. A
+// board without one is infinite. Ink is kept only on the pages (a stroke is cut at their
+// edges, `clipToPages`); what lies outside them (put there before the board had pages, or
+// moved there) stays, but is shown faded. The view keeps near the pages (`limitView`).
+//
+// Pure, tested headless.
+
+import { PAGES_GAP } from './board.js';
+
+/** a page of A4, in board units (a CSS pixel: 96 an inch): 210 × 297 mm */
+export const A4 = Object.freeze({ w: 793.7, h: 1122.52 });
+/** the page sizes offered: portrait and landscape */
+export const PAGE_FORMATS = Object.freeze({ a4: [A4.w, A4.h], 'a4-landscape': [A4.h, A4.w] });
+/** between two pages (units) */
+export const NOTEBOOK_GAP = PAGES_GAP;
+/** the most pages a board may have */
+export const MAX_PAGES = 1000;
+/** around a page fitted to the window (screen pixels) */
+const FIT_MARGIN = 16;
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** @typedef {import('./board.js').Pages} Pages */
+/** @typedef {import('./geometry.js').BBox} BBox */
+
+/**
+ * The board's pages, or null on an infinite board. Should two be there (two peers turned
+ * the board into pages at once), the one with the smallest id: the same everywhere.
+ * @param {Iterable<import('./board.js').Item>} items @returns {Pages|null}
+ */
+export function notebookOf(items) {
+  let nb = null;
+  for (const it of items) if (it.kind === 'pages' && (!nb || it.id < nb.id)) nb = it;
+  return nb;
+}
+
+/** The format a notebook's pages are in ('a4', 'a4-landscape'), or null if none fits. */
+export function formatOf(nb) {
+  if (!nb) return null;
+  for (const [name, [w, h]] of Object.entries(PAGE_FORMATS)) if (Math.abs(nb.w - w) < 0.5 && Math.abs(nb.h - h) < 0.5) return name;
+  return null;
+}
+
+const step = (nb) => nb.h + NOTEBOOK_GAP;
+
+/** Page k's rectangle. @returns {BBox} */
+export function pageRect(nb, k) {
+  const y = nb.y + k * step(nb);
+  return [nb.x, y, nb.x + nb.w, y + nb.h];
+}
+
+/** All the pages' rectangles, top to bottom. @returns {BBox[]} */
+export function pageRects(nb) {
+  return Array.from({ length: nb.n }, (_, k) => pageRect(nb, k));
+}
+
+/** The box around all the pages. @returns {BBox} */
+export function columnBox(nb) {
+  return [nb.x, nb.y, nb.x + nb.w, nb.y + nb.n * step(nb) - NOTEBOOK_GAP];
+}
+
+/** The page nearest to height `wy` (whatever x): the page a thing there belongs to. */
+export function pageIndexAt(nb, wy) {
+  // a page owns the half of the gap on either side of it
+  const k = Math.floor((wy - nb.y + NOTEBOOK_GAP / 2) / step(nb));
+  return Math.max(0, Math.min(nb.n - 1, k));
+}
+
+/** The page world point (wx, wy) is on, or -1 if it is on none. */
+export function pageAt(nb, wx, wy) {
+  const k = pageIndexAt(nb, wy);
+  const [x0, y0, x1, y1] = pageRect(nb, k);
+  return wx >= x0 && wx <= x1 && wy >= y0 && wy <= y1 ? k : -1;
+}
+
+/** The point on a page nearest to (wx, wy) (the point itself if it is on one). */
+export function ontoPage(nb, wx, wy) {
+  const [x0, y0, x1, y1] = pageRect(nb, pageIndexAt(nb, wy));
+  return [Math.max(x0, Math.min(x1, wx)), Math.max(y0, Math.min(y1, wy))];
+}
+
+/** The page an item belongs to: the one its middle is nearest. */
+export function itemPage(nb, it) {
+  return pageIndexAt(nb, (it.bbox[1] + it.bbox[3]) / 2);
+}
+
+/**
+ * A stroke's points `[x, y, p, …]` cut to the pages: the pieces that lie on them, each
+ * `[x, y, p, …]`, ended where the stroke crosses a page's edge (the pressure there taken
+ * between its neighbours'). A dot is kept if it is on a page.
+ * @returns {number[][]}
+ */
+export function clipToPages(pts, nb) {
+  const n = pts.length / 3;
+  if (!n) return [];
+  if (n === 1) return pageAt(nb, pts[0], pts[1]) >= 0 ? [pts.slice()] : [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 1; i < pts.length; i += 3) { lo = Math.min(lo, pts[i]); hi = Math.max(hi, pts[i]); }
+  const out = [];
+  for (let k = pageIndexAt(nb, lo); k <= pageIndexAt(nb, hi); k++) {
+    const [x0, y0, x1, y1] = pageRect(nb, k);
+    let run = null;
+    for (let i = 0; i + 1 < n; i++) {
+      const a = 3 * i, b = a + 3;
+      const seg = clipSegment(pts[a], pts[a + 1], pts[b], pts[b + 1], x0, y0, x1, y1);
+      if (!seg) { if (run) { out.push(run); run = null; } continue; }
+      const [t0, t1] = seg;
+      const at = (t) => [r2(pts[a] + (pts[b] - pts[a]) * t), r2(pts[a + 1] + (pts[b + 1] - pts[a + 1]) * t), r2(pts[a + 2] + (pts[b + 2] - pts[a + 2]) * t)];
+      if (!run || t0 > 0) { if (run) out.push(run); run = at(t0); }
+      run.push(...at(t1));
+      if (t1 < 1) { out.push(run); run = null; }
+    }
+    if (run) out.push(run);
+  }
+  // a piece that is one point twice is a dot
+  return out.map((p) => (p.length === 6 && p[0] === p[3] && p[1] === p[4] ? p.slice(0, 3) : p));
+}
+
+/** The part [t0, t1] of segment (ax, ay)–(bx, by) within the rectangle, or null (Liang–Barsky). */
+function clipSegment(ax, ay, bx, by, x0, y0, x1, y1) {
+  const dx = bx - ax, dy = by - ay;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return null; if (t > t0) t0 = t; } else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [t0, t1];
+}
+
+/**
+ * The camera, moved so that the middle of the window stays over the pages: the view does not
+ * wander off them. `vw` × `vh`: the window, in screen pixels.
+ */
+export function limitView(c, nb, vw, vh) {
+  const [x0, y0, x1, y1] = columnBox(nb);
+  const cx = c.x + vw / 2 / c.zoom, cy = c.y + vh / 2 / c.zoom;
+  const nx = Math.max(x0, Math.min(x1, cx)), ny = Math.max(y0, Math.min(y1, cy));
+  return nx === cx && ny === cy ? c : { x: nx - vw / 2 / c.zoom, y: ny - vh / 2 / c.zoom, zoom: c.zoom };
+}
+
+/**
+ * A camera showing page k as wide as the window allows (`most` zoom at most), its top at the
+ * top of the window if `top`, else about where the window's middle is now (`cy`, world).
+ */
+export function fitPage(nb, k, vw, vh, { top = true, cy = 0, most = 4 } = {}) {
+  const [x0, y0, x1, y1] = pageRect(nb, k);
+  const zoom = Math.min(most, Math.max(0.05, (vw - 2 * FIT_MARGIN) / (x1 - x0)));
+  const x = (x0 + x1) / 2 - vw / 2 / zoom;
+  if (top) return { x, y: y0 - FIT_MARGIN / zoom, zoom };
+  const mid = Math.max(y0, Math.min(y1, cy));
+  return { x, y: mid - vh / 2 / zoom, zoom };
+}
+
+/**
+ * Pages for a board that has none, around what is on it (`box`, null if nothing): the first
+ * page's corner a little above and left of it, as many pages as its height needs.
+ * @returns {{x: number, y: number, w: number, h: number, n: number}}
+ */
+export function pagesAround(box, format = 'a4') {
+  const [w, h] = PAGE_FORMATS[format] ?? PAGE_FORMATS.a4;
+  if (!box) return { x: r2(-w / 2), y: r2(-h / 2), w, h, n: 1 };
+  const m = 48;
+  const n = Math.max(1, Math.min(MAX_PAGES, Math.ceil((box[3] - box[1] + 2 * m + NOTEBOOK_GAP) / (h + NOTEBOOK_GAP))));
+  return { x: r2(box[0] - m), y: r2(box[1] - m), w, h, n };
+}
+
+/**
+ * Add a page after page `after` (-1: before the first): what lies on the pages after it moves
+ * down a page. Returns the change, `{remove, add}`, for one commit; `move(it, dx, dy)` moves
+ * an item (board.js's translate), `remake(fields)` makes the pages anew.
+ */
+export function addPage(nb, after, items, { move, remake }) {
+  if (nb.n >= MAX_PAGES) return null;
+  const moved = items.filter((it) => it.kind !== 'pages' && itemPage(nb, it) > after);
+  return { remove: [nb, ...moved], add: [remake({ ...nb, n: nb.n + 1 }), ...moved.map((it) => move(it, 0, step(nb)))] };
+}
+
+/**
+ * Delete page k with what is on it; what lies on the pages after it moves up a page. The last
+ * page is not deleted: its things are, and it stays.
+ */
+export function deletePage(nb, k, items, { move, remake }) {
+  const mine = [], below = [];
+  for (const it of items) {
+    if (it.kind === 'pages') continue;
+    const p = itemPage(nb, it);
+    if (p === k) mine.push(it);
+    else if (p > k) below.push(it);
+  }
+  if (nb.n === 1) return mine.length ? { remove: mine, add: [] } : null;
+  return { remove: [nb, ...mine, ...below], add: [remake({ ...nb, n: nb.n - 1 }), ...below.map((it) => move(it, 0, -step(nb)))] };
+}
+
+/** Move page k to place `to` (what is on the pages between moves up or down a page). */
+export function movePage(nb, k, to, items, { move }) {
+  to = Math.max(0, Math.min(nb.n - 1, to));
+  if (to === k) return null;
+  const remove = [], add = [];
+  for (const it of items) {
+    if (it.kind === 'pages') continue;
+    const p = itemPage(nb, it);
+    let d = 0;
+    if (p === k) d = to - k;
+    else if (to > k && p > k && p <= to) d = -1;
+    else if (to < k && p >= to && p < k) d = 1;
+    if (d) { remove.push(it); add.push(move(it, 0, d * step(nb))); }
+  }
+  return remove.length ? { remove, add } : null;
+}

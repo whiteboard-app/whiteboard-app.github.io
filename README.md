@@ -3,7 +3,8 @@
 # Whiteboard
 
 An infinite board to write and draw on, in the browser: a pen that follows your pen's
-pressure, a highlighter, an eraser and a lasso, on paper that never ends. One static page,
+pressure, a highlighter, an eraser and a lasso, on paper that never ends, or in a notebook of
+A4 pages. One static page,
 no installation, no account; your boards stay in your browser.
 
 **→ <https://whiteboard-app.github.io/>**
@@ -50,6 +51,8 @@ no installation, no account; your boards stay in your browser.
   a password asks for it. Pages are drawn sharp up to 200 % zoom. Each page is also a
   slide (a frame named after the file and the page, after the slides already there): present
   them one by one, or save as .pdf to get the same pages back with what you wrote on them.
+  On a board of pages, they come in as new pages after the one you are on, each picture as
+  big as the page allows.
 - **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
@@ -100,6 +103,17 @@ no installation, no account; your boards stay in your browser.
   second after it is lifted, a resting hand is not heard at all. A hand that lands just before
   the pen and slides does not move the board either: the view goes back when the pen writes.
 - **Paper**: plain, dots, grid or lines (bottom right).
+- **Pages**: a board is infinite, or a notebook of A4 pages (portrait or landscape), one
+  under another: choose it beside *＋ whiteboard* / *＋ blackboard* when making a board, or
+  turn the board in view into pages (around what is on it) or back with the *infinite* /
+  *A4 pages* choice at the bottom right. Ink is kept only on the pages: a stroke that runs off
+  one is cut at its edge, text is written only on them, and pictures land on them; what lies
+  off them (from before) stays, faded. The view stays near the pages, and *fit* (`Shift+1`)
+  shows the page you are on as wide as the window. Beside it: which page you are on (click:
+  that page, as wide as the window; `PageUp` / `PageDown`: the page before or after), ↑ and ↓
+  to move the page, *＋ page* to add an empty one after it and *− page* to delete it with what
+  is on it; each is one step, undone at once. Saved as .pdf, the pages are its pages; as
+  slides (.html, or a new tab), its slides.
 - **Share** (top right): *share and copy the link* gives a link; whoever opens it draws on
   the same board with you, live, and sees where your pointer and your laser are. *Copy
   view-only link* gives one that can only look (and point with the laser). With *also ask for

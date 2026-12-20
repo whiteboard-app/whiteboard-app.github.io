@@ -9,9 +9,10 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, textRoom, makeImage, makeFrame, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME, MAX_Z } from './board.js';
+import { makeStroke, makeText, textRoom, makeImage, makeFrame, makePages, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME, MAX_Z } from './board.js';
 import { parseRich, toXML, esc, collectMacros } from './math.js';
 import { SURFACES, lookOf, inkOn, highlightSplit } from './surface.js';
+import { MAX_PAGES, notebookOf, pageRects } from './pages.js';
 
 export const FORMAT = 'whiteboard';
 export const VERSION = 2;
@@ -134,7 +135,13 @@ export function toSVG(items, { name = 'Whiteboard', background = 'none', surface
     for (const a of used) out.push(assetSVG(a, assets.get(a)));
     out.push('</defs>');
   }
-  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
+  const nb = notebookOf(items);
+  if (!nb) out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
+  else {
+    // a board of pages: the sheets on the desk
+    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.desk}"/>`);
+    for (const [x0, y0, x1, y1] of pageRects(nb)) out.push(`<rect x="${num(x0)}" y="${num(y0)}" width="${num(x1 - x0)}" height="${num(y1 - y0)}" fill="${look.fill}"/>`);
+  }
   for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, items, surface)));
   out.push('</svg>', '');
   return out.join('\n');
@@ -165,6 +172,12 @@ export function readItem(raw, z) {
     if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0 && w <= MAX_FRAME_SIZE) || !(h > 0 && h <= MAX_FRAME_SIZE)) return null;
     if (typeof name !== 'string' || name.length > MAX_FRAME_NAME || !finite(order, 1e12)) return null;
     return makeFrame({ x, y, w, h, name, order, z });
+  }
+  if (kind === 'pages') {
+    const { x, y, w, h, n } = raw;
+    if (!finite(x) || !finite(y) || !(w > 0 && w <= MAX_FRAME_SIZE) || !(h > 0 && h <= MAX_FRAME_SIZE)) return null;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PAGES) return null;
+    return makePages({ x, y, w, h, n, z });
   }
   if (kind !== 'stroke') return null;
   const { tool, color, size, pts } = raw;

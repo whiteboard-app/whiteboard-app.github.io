@@ -25,10 +25,17 @@ import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
  *   name: string, order: number, z: number, bbox: BBox}>} Frame
  *   a slide (frames.js): (x, y) its top-left corner, never turned; `order` places it among the
  *   slides
- * @typedef {Stroke | Text | Image | Frame} Item
+ * @typedef {Readonly<{kind: 'pages', id: string, x: number, y: number, w: number, h: number,
+ *   n: number, z: number, bbox: BBox}>} Pages
+ *   a board of pages (pages.js): `n` pages of w × h, one under another, the first one's
+ *   corner at (x, y); not in the index (nothing finds it by place), never drawn as an item,
+ *   never selected or moved
+ * @typedef {Stroke | Text | Image | Frame | Pages} Item
  */
 
 const HISTORY = 500;
+/** between two pages of a board of pages (units): pages.js's NOTEBOOK_GAP */
+export const PAGES_GAP = 40;
 
 // What a board file may hold (svgfile.js's readItem checks them, so peers and files take only
 // items within them): every change made here keeps to them too.
@@ -129,6 +136,12 @@ export function makeFrame({ id = newId(), x, y, w, h, name = '', order = 0, z = 
   return Object.freeze({ kind: 'frame', id, x, y, w, h, name, order, z, bbox: [x, y, x + w, y + h] });
 }
 
+/** @returns {Pages} */
+export function makePages({ id = newId(), x, y, w, h, n, z = 0 }) {
+  const bottom = y + n * (h + PAGES_GAP) - PAGES_GAP;
+  return Object.freeze({ kind: 'pages', id, x, y, w, h, n, z, bbox: [x, y, x + w, bottom] });
+}
+
 /** An item of any kind from its fields (a stored record has no `kind` if it is a stroke). */
 export function makeItem(r) {
   switch (r.kind ?? 'stroke') {
@@ -136,6 +149,7 @@ export function makeItem(r) {
     case 'text': return makeText(r);
     case 'image': return makeImage(r);
     case 'frame': return makeFrame(r);
+    case 'pages': return makePages(r);
   }
   throw new Error(`unknown kind of item ${r.kind}`);
 }
@@ -179,6 +193,7 @@ export function plain(it) {
     case 'text': { const { id, x, y, text, size, color, w, h, rot, z } = it; return { kind: 'text', id, x, y, text, size, color, w, h, ...(rot && { rot }), z }; }
     case 'image': { const { id, x, y, w, h, rot, asset, z } = it; return { kind: 'image', id, x, y, w, h, ...(rot && { rot }), asset, z }; }
     case 'frame': { const { id, x, y, w, h, name, order, z } = it; return { kind: 'frame', id, x, y, w, h, name, order, z }; }
+    case 'pages': { const { id, x, y, w, h, n, z } = it; return { kind: 'pages', id, x, y, w, h, n, z }; }
     default: { const { id, tool, color, size, pts, z } = it; return { kind: 'stroke', id, tool, color, size, pts, z }; }
   }
 }
@@ -208,6 +223,8 @@ export class Board {
   #pictureZs = null;
   /** the frames, or null when they changed */
   #frames = null;
+  /** the pages (pages.js's notebookOf), undefined when they changed */
+  #pages = undefined;
 
   get size() { return this.items.size; }
   get(id) { return this.items.get(id); }
@@ -216,6 +233,14 @@ export class Board {
   all() { return [...this.items.values()].sort(byZ); }
   /** The frames (slides: frames.js), bottom to top. @returns {Frame[]} */
   frames() { return (this.#frames ??= [...this.items.values()].filter((it) => it.kind === 'frame').sort(byZ)); }
+  /** The board's pages, or null on an infinite board: of two, the one with the smallest id. @returns {Pages|null} */
+  pages() {
+    if (this.#pages === undefined) {
+      this.#pages = null;
+      for (const it of this.items.values()) if (it.kind === 'pages' && (!this.#pages || it.id < this.#pages.id)) this.#pages = it;
+    }
+    return this.#pages;
+  }
 
   /** The items whose box meets `rect`, bottom to top. @param {BBox} rect */
   query(rect) {
@@ -240,7 +265,7 @@ export class Board {
   /** The box around every item, or null for an empty board. @returns {BBox|null} */
   bounds(ids = null) {
     let b = null;
-    for (const it of ids ? [...ids].map((id) => this.items.get(id)).filter(Boolean) : this.items.values()) b = union(b, it.bbox);
+    for (const it of ids ? [...ids].map((id) => this.items.get(id)).filter(Boolean) : this.items.values()) if (it.kind !== 'pages') b = union(b, it.bbox);
     return b;
   }
 
@@ -252,7 +277,7 @@ export class Board {
   beyond(axis, at) {
     const k = axis === 'x' ? 0 : 1;
     const out = [];
-    for (const it of this.items.values()) if (it.bbox[k] >= at) out.push(it);
+    for (const it of this.items.values()) if (it.kind !== 'pages' && it.bbox[k] >= at) out.push(it);
     return out.sort(byZ);
   }
 
@@ -345,7 +370,8 @@ export class Board {
     if (it.kind === 'image') this.#pictureZs = null;
     if (it.kind === 'frame') this.#frames = null;
     this.items.set(it.id, it);
-    this.index.insert(it.id, it.bbox);
+    if (it.kind === 'pages') this.#pages = undefined;
+    else this.index.insert(it.id, it.bbox);
     if (it.z > this.maxZ) this.maxZ = it.z;
   }
 
@@ -354,6 +380,7 @@ export class Board {
     for (const it of removed) {
       if (it.kind === 'image') this.#pictureZs = null;
       if (it.kind === 'frame') this.#frames = null;
+      if (it.kind === 'pages') this.#pages = undefined;
       this.items.delete(it.id); this.index.remove(it.id);
     }
     for (const it of added) this.#put(it);
@@ -383,7 +410,7 @@ export function drawOrder(items) {
   let marks = [], rest = [];
   const flush = () => { out.push(...marks, ...rest); marks = []; rest = []; };
   for (const it of items) {
-    if (it.kind === 'frame') continue;
+    if (it.kind === 'frame' || it.kind === 'pages') continue; // the pages are no item to draw
     if (it.kind === 'image') { flush(); out.push(it); }
     else if (it.kind === 'stroke' && it.tool === 'highlighter') marks.push(it);
     else rest.push(it);
