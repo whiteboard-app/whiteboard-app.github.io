@@ -149,6 +149,18 @@ export function limitView(c, nb, vw, vh) {
   return nx === cx && ny === cy && zoom === c.zoom ? c : { x: nx - vw / 2 / zoom, y: ny - vh / 2 / zoom, zoom };
 }
 
+/**
+ * A camera for the part of the window right of its `left` pixels (as if that part were the
+ * window), showing what `c` shows there; `outOfArea` is the way back.
+ */
+export const intoArea = (c, left) => (left ? { ...c, x: c.x + left / c.zoom } : c);
+export const outOfArea = (c, left) => (left ? { ...c, x: c.x - left / c.zoom } : c);
+
+/** The pages world box `box` reaches, [first, last] (those nearest it, if it is off them). */
+export function pagesOf(nb, box) {
+  return [pageIndexAt(nb, box[1]), pageIndexAt(nb, box[3])];
+}
+
 /** The least zoom on pages: a page as wide as a window `vw` pixels wide, but for the margins. */
 export function leastZoom(nb, vw) {
   return Math.max(0.05, (vw - 2 * FIT_MARGIN) / nb.w);

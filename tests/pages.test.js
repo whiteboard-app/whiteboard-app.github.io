@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround } from '../src/pages.js';
+import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf } from '../src/pages.js';
 import { Board, makePages, makeStroke, makeText, makeFrame, plain, drawOrder } from '../src/board.js';
 import { Editor } from '../src/editor.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
@@ -208,4 +208,37 @@ test('every module of the page parses (an import that clashes is a SyntaxError o
     try { await import(`../src/${f}`); } catch (e) { assert.ok(!(e instanceof SyntaxError), `${f}: ${e.message}`); }
   }
   assert.ok(readFileSync(new URL('../sw.js', import.meta.url), 'utf8').includes("'src/pages.js'"));
+});
+
+test('with the pages pane open, the pages are fitted and kept in the room right of it', () => {
+  const ed = notebook();
+  const full = ed.camera;
+  assert.equal(full.zoom, (1000 - 32) / 800);
+  ed.setInset(200);
+  const least = (800 - 32) / 800;
+  assert.equal(ed.camera.zoom, least, 'a page as wide as the room left: zoomed out to fit');
+  const left = (cam) => (0 - cam.x) * cam.zoom; // the pages' left edge on the screen
+  assert.ok(Math.abs(left(ed.camera) - (200 + 16)) < 1e-9, 'the page’s left edge just right of the pane');
+  assert.equal(ed.currentPage(), 0, 'the same page');
+  ed.showPage(1);
+  assert.ok(Math.abs(left(ed.camera) - 216) < 1e-9, 'showing a page: beside the pane');
+  ed.setCamera({ x: -5000, y: ed.camera.y, zoom: 2 });
+  assert.ok(Math.abs(left(ed.camera) - 216) < 1e-9, 'scrolled left: the pages’ edge stops beside the pane');
+  ed.setInset(0);
+  assert.equal(ed.camera.zoom, 2, 'a zoom of its own is kept when the pane goes');
+  ed.showPage(0);
+  ed.setInset(200);
+  ed.setInset(0);
+  assert.equal(ed.camera.zoom, full.zoom, 'fitted, it fits the window again');
+});
+
+test('a camera for the room right of the pane, and back; the pages a box reaches', () => {
+  const c = { x: 10, y: 20, zoom: 2 };
+  assert.deepEqual(intoArea(c, 100), { x: 60, y: 20, zoom: 2 });
+  assert.deepEqual(outOfArea(intoArea(c, 100), 100), c);
+  assert.equal(intoArea(c, 0), c);
+  const nb = nb3();
+  assert.deepEqual(pagesOf(nb, [0, 10, 5, 20]), [0, 0]);
+  assert.deepEqual(pagesOf(nb, [0, 900, 5, step + 10]), [0, 1]);
+  assert.deepEqual(pagesOf(nb, [0, -500, 5, 9e9]), [0, 2], 'off the pages: the nearest');
 });
