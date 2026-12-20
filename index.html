@@ -21,30 +21,51 @@
 <div id="textLayer" class="textlayer" aria-live="off"></div>
 
 <header class="float topleft">
-  <button id="boardsBtn" type="button" class="icon" title="your boards" aria-label="your boards" aria-expanded="false" aria-controls="boardsPanel">
+  <button id="boardsBtn" type="button" class="icon" title="the library: your boards" aria-label="the library: your boards" aria-expanded="false" aria-controls="library">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
   </button>
   <input id="boardName" type="text" spellcheck="false" aria-label="board name" title="the board's name: click to rename">
 </header>
 
-<section id="boardsPanel" class="float panel" hidden aria-label="boards">
-  <div class="row">
-    <button id="newBoard" type="button" title="start an empty white board">＋ whiteboard</button>
-    <button id="newBlackboard" type="button" title="start an empty blackboard: dark, with light chalk">＋ blackboard</button>
+<section id="library" class="library" hidden aria-label="library">
+  <header class="libhead">
+    <nav id="libCrumbs" class="crumbs" aria-label="folder"></nav>
+    <input id="boardSearch" type="search" class="boardsearch" placeholder="find a board…" spellcheck="false" aria-label="find a board by its name or its text" title="find a board, in every folder, by its name or by what its text boxes say (Enter opens the first)">
+    <select id="libSort" title="sort the boards" aria-label="sort the boards">
+      <option value="updated">last changed</option>
+      <option value="created">last made</option>
+      <option value="name">by name</option>
+    </select>
+    <button id="libClose" type="button" class="icon" title="back to the board (Esc)" aria-label="back to the board">✕</button>
+  </header>
+  <div class="row libactions">
+    <button id="newBoard" type="button" title="start an empty white board here">＋ whiteboard</button>
+    <button id="newBlackboard" type="button" title="start an empty blackboard here: dark, with light chalk">＋ blackboard</button>
     <select id="newPages" title="a new board: infinite, or a notebook of pages" aria-label="a new board's pages">
       <option value="">infinite</option>
       <option value="a4">A4 pages</option>
       <option value="a4-landscape">A4 landscape pages</option>
     </select>
-    <button id="importBtn" type="button" title="open a board saved as .svg">open file…</button>
+    <button id="newFolder" type="button" title="make a folder here">＋ folder</button>
+    <button id="importBtn" type="button" title="open a board saved as .svg (it goes into this folder)">open file…</button>
     <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
   </div>
-  <input id="boardSearch" type="search" class="boardsearch" placeholder="find a board…" spellcheck="false" aria-label="find a board by its name or its text" title="find a board by its name or by what its text boxes say (Enter opens the first)">
-  <ul id="boardList" class="boardlist"></ul>
+  <ul id="boardList" class="libgrid" aria-label="folders and boards"></ul>
   <p id="boardNone" class="note" hidden>No board has that in its name or text.</p>
-  <p class="note">Boards are kept in this browser<span id="storageUsed"></span>. <em>save</em> makes a file (.svg, .png, .pdf, or the slides as .html) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
-  <p class="note"><a href="https://github.com/whiteboard-app/whiteboard-app.github.io" target="_blank" rel="noopener noreferrer">whiteboard's source on GitHub</a> · <a id="version" target="_blank" rel="noopener noreferrer"></a></p>
+  <p id="libEmpty" class="note" hidden>Nothing here yet: start a board, or move boards here with their ⋯ menu.</p>
+  <footer class="libfoot">
+    <p class="note">Boards are kept in this browser<span id="storageUsed"></span>. <em>save</em> makes a file (.svg, .png, .pdf, or the slides as .html) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
+    <p class="note"><a href="https://github.com/whiteboard-app/whiteboard-app.github.io" target="_blank" rel="noopener noreferrer">whiteboard's source on GitHub</a> · <a id="version" target="_blank" rel="noopener noreferrer"></a></p>
+  </footer>
 </section>
+
+<div id="libMenu" class="float libmenu" role="menu" hidden></div>
+
+<dialog id="moveDialog" class="dialog" aria-label="move to a folder">
+  <p id="moveWhat"></p>
+  <select id="moveTo" aria-label="the folder to move to"></select>
+  <div class="row"><button id="moveCancel" type="button">cancel</button><button id="moveOk" type="button" class="primary">move</button></div>
+</dialog>
 
 <nav class="float toolbar" aria-label="tools">
   <div class="group" role="group" aria-label="tool">
