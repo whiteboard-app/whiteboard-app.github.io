@@ -114,8 +114,9 @@ no installation, no account; your boards stay in your browser.
   closes it). Beside *fit*: which page you are on (click:
   that page, as wide as the window; `PageUp` / `PageDown`: the page before or after), ↑ and ↓
   to move the page. In the pane, the red ✕ on a page's picture deletes it with what is on it,
-  and a ＋ between two pictures (or before the first, after the last) adds an empty page
-  there; each is one step, undone at once. Saved as .pdf, the pages are its pages; as
+  and a ＋ between two pictures (or before the first, after the last; shown when the mouse is
+  over it) adds an empty page there, as does the ＋ in the gap between two pages on the board
+  itself; each is one step, undone at once. Saved as .pdf, the pages are its pages; as
   slides (.html, or a new tab), its slides.
 - **Share** (top right): *share and copy the link* gives a link; whoever opens it draws on
   the same board with you, live, and sees where your pointer and your laser are. *Copy

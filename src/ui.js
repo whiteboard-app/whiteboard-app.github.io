@@ -2,7 +2,7 @@
 // editor, the editor to the renderer, and boards to the browser's storage.
 
 import { Board, makeItem, makeText, makePages, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
-import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, notebookOf, pageRect, pagesOf } from './pages.js';
+import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, NOTEBOOK_GAP, pagesAround, fitPage, notebookOf, pageRect, pagesOf } from './pages.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
@@ -3125,12 +3125,51 @@ function updatePages() {
   $('pageBar').hidden = !nb;
   $('pagePaneBtn').hidden = !nb;
   syncPagePane();
+  placePageGaps();
   if (!nb) return;
   const k = editor.currentPage();
   $('pageNo').textContent = `${k + 1} / ${nb.n}`;
   paneCurrent(k);
   $('pageUp').disabled = ro || k === 0;
   $('pageDown').disabled = ro || k === nb.n - 1;
+}
+
+/**
+ * ＋ in each gap between two pages in sight on the board: adds an empty page there. Not on
+ * view-only boards, at the page limit, or while presenting.
+ */
+function placePageGaps() {
+  const nb = editor.board.pages();
+  const box = $('pageGaps');
+  const on = !!nb && !readOnly() && !show && nb.n > 1 && nb.n < MAX_NOTEBOOK_PAGES;
+  box.hidden = !on;
+  if (!on) { box.replaceChildren(); return; }
+  const c = editor.camera;
+  const step = nb.h + NOTEBOOK_GAP;
+  const [sx] = toScreen(c, nb.x + nb.w / 2, 0);
+  // the gaps whose middle is in sight (or nearly): between pages at-1 and at
+  const first = Math.max(1, Math.ceil((c.y - 20 / c.zoom - nb.y + NOTEBOOK_GAP / 2) / step));
+  const last = Math.min(nb.n - 1, Math.floor((c.y + (innerHeight + 20) / c.zoom - nb.y + NOTEBOOK_GAP / 2) / step));
+  const kids = [];
+  for (let at = first; at <= last; at++) {
+    let b = box.children[at - first];
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pagegap';
+      b.textContent = '+';
+    }
+    if (b.dataset.at !== String(at)) {
+      b.dataset.at = String(at);
+      b.title = `add an empty page between pages ${at} and ${at + 1}`;
+      b.setAttribute('aria-label', b.title);
+    }
+    const [, sy] = toScreen(c, 0, nb.y + at * step - NOTEBOOK_GAP / 2);
+    b.style.left = `${sx}px`;
+    b.style.top = `${sy}px`;
+    kids.push(b);
+  }
+  if (kids.length !== box.children.length || kids.some((b, i) => box.children[i] !== b)) box.replaceChildren(...kids);
 }
 
 // ---- the pages pane --------------------------------------------------------------
@@ -3968,6 +4007,15 @@ export function start() {
   document.addEventListener('paste', onPaste);
   addEventListener('blur', () => { editor.spacePan = false; updateCursor(); });
 
+  $('pageGaps').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-at]');
+    if (b && !readOnly()) editor.addPage(Number(b.dataset.at));
+  });
+  // the wheel over a ＋ scrolls the board as it would anywhere else
+  $('pageGaps').addEventListener('wheel', (e) => {
+    e.preventDefault();
+    canvas.dispatchEvent(new WheelEvent('wheel', e));
+  }, { passive: false });
   $('boardsBtn').addEventListener('click', () => toggleBoards());
   $('newBoard').addEventListener('click', chooseNewBoard);
   $('pageUp').addEventListener('click', () => { finishEdit(); editor.movePage(-1); });
