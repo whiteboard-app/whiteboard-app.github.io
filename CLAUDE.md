@@ -169,7 +169,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
   the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (zoomed out
   no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`.
-  The pages pane (ui.js, ▤; wanted or not in `whiteboard:pagePane`) lists a picture of each
+  The pages pane (ui.js, its button beside ☰ on boards of pages; wanted or not in `whiteboard:pagePane`) lists a picture of each
   page (`Renderer.thumbnail` of its `pageRect`), drawn for those in sight (an
   IntersectionObserver) when the pages a change touched (`pagesOf`) go stale; while it shows,
   `Editor.setInset` keeps the pages clear of it: `limitView` and `fitPage` see the room right
