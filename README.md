@@ -181,6 +181,17 @@ no installation, no account; your boards stay in your browser.
   save (it takes in what was committed since first, so that the commit is that version). *open a
   board from GitHub* lists a repository's .svg files. The token stays in this browser and is
   sent only to GitHub.
+- **The library on GitHub**: ☁ in the library keeps the whole library in a repository (best
+  one of its own: make an empty one on GitHub first). Every board is a file there,
+  `folder/name.svg`, and this browser keeps a copy, so it works offline. It syncs by itself:
+  when the page opens or comes back into sight, every two minutes, a few seconds after you
+  stop drawing, and after changes to the library (☁ → *sync now* at once). What changed there
+  comes in (merged item by item, as above), boards added, moved, renamed or deleted on another
+  device are so here too, and what changed here goes there as one commit. Favourites and
+  empty folders are kept in `.whiteboard/library.json`. A board deleted here whose file was
+  changed elsewhere meanwhile comes back; one deleted there that you changed here is written
+  again. Boards saved to another repository stay there, and a board only viewed through a
+  view link is not kept.
 
 It installs as an app (the browser's *install* button) and then starts without a network.
 When a new version of the site is out, an open page says so (when it comes back into sight,
