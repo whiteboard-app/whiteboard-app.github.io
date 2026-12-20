@@ -568,16 +568,38 @@ body.stacked .followbar:not([hidden]) ~ .updatebar { top: 160px; }
   width: 136px; padding: 6px; display: block; overflow-y: auto; overscroll-behavior: contain;
 }
 .pagepane[hidden] { display: none; }
-.pagethumbs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.pagethumbs button {
+.pagethumbs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
+.pagethumb { position: relative; }
+.pagethumb > button[data-k] {
   display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%;
   padding: 4px; border: 0; border-radius: 8px; background: none; color: var(--ink-faint); font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.pagethumbs button:hover { background: var(--panel); }
+.pagethumb > button[data-k]:hover { background: var(--panel); }
 .pagethumbs canvas { display: block; width: 100%; height: auto; border: 1px solid var(--rule-soft); border-radius: 3px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
-.pagethumbs li.current button { background: var(--accent-soft); color: var(--ink); }
+.pagethumbs li.current .pagethumb > button[data-k] { background: var(--accent-soft); color: var(--ink); }
 .pagethumbs li.current canvas { border-color: var(--accent); }
+/* ✕ on a page's picture, at its top right corner: deletes the page */
+.pagedel {
+  position: absolute; top: 0; right: 0; width: 22px; height: 22px; min-height: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px solid var(--plate); border-radius: 50%; background: #d23b3b; color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+.pagedel:hover { background: #b02525; color: #fff; }
+/* ＋ between two pages (and before the first, after the last): adds an empty one there */
+.pageins {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; min-height: 0; padding: 0;
+  border: 0; background: none; color: var(--ink-faint); font-size: 16px; line-height: 1; position: relative;
+}
+.pageins::before { content: ""; position: absolute; left: 14px; right: 14px; top: 50%; border-top: 1px dashed var(--rule-soft); }
+.pageins:hover::before { border-top-color: var(--accent); }
+.pageins span {
+  position: relative; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  border: 1px solid var(--rule-soft); border-radius: 50%; background: var(--plate);
+}
+.pageins:hover { color: var(--accent); background: none; }
+.pageins:hover span { border-color: var(--accent); }
 body.slideshow .pagepane { display: none !important; }
 @media (max-width: 600px) { .pagepane { width: 92px; padding: 4px; } }
 

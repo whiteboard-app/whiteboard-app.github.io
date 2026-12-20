@@ -3131,8 +3131,6 @@ function updatePages() {
   paneCurrent(k);
   $('pageUp').disabled = ro || k === 0;
   $('pageDown').disabled = ro || k === nb.n - 1;
-  $('pageAdd').disabled = ro || nb.n >= MAX_NOTEBOOK_PAGES;
-  $('pageDel').disabled = ro;
 }
 
 // ---- the pages pane --------------------------------------------------------------
@@ -3199,7 +3197,7 @@ function syncPagePane() {
 /** A picture's slot for each page, made again only when the pages are other ones. */
 function fillPagePane() {
   const nb = editor.board.pages();
-  const key = nb ? `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface}` : '';
+  const key = nb ? `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface},${readOnly()}` : '';
   if (key === paneKey) return;
   paneKey = key;
   paneAt = -1;
@@ -3214,8 +3212,25 @@ function fillPagePane() {
   }, { root: $('pagePane'), rootMargin: '300px 0px' });
   paneObserver.disconnect();
   const items = [];
+  const ro = readOnly();
+  const canAdd = !ro && nb.n < MAX_NOTEBOOK_PAGES;
+  // ＋ before page `at` (at n: after the last)
+  const plus = (at) => {
+    const p = document.createElement('button');
+    p.type = 'button';
+    p.className = 'pageins';
+    p.dataset.at = String(at);
+    const what = at === 0 ? 'before the first page' : at === nb.n ? 'after the last page' : `between pages ${at} and ${at + 1}`;
+    p.title = `add an empty page ${what}`;
+    p.setAttribute('aria-label', p.title);
+    const sign = document.createElement('span');
+    sign.textContent = '+';
+    p.append(sign);
+    return p;
+  };
   for (let k = 0; k < nb.n; k++) {
     const li = document.createElement('li');
+    if (canAdd) li.append(plus(k));
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.k = String(k);
@@ -3227,10 +3242,30 @@ function fillPagePane() {
     const n = document.createElement('span');
     n.textContent = String(k + 1);
     b.append(c, n);
-    li.append(b);
+    const page = document.createElement('div');
+    page.className = 'pagethumb';
+    page.append(b);
+    // the last page is not deleted (only what is on it): no ✕ on a lone page
+    if (!ro && nb.n > 1) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'pagedel';
+      x.dataset.del = String(k);
+      x.title = `delete page ${k + 1} and what is on it (undo brings it back)`;
+      x.setAttribute('aria-label', `delete page ${k + 1}`);
+      x.textContent = '✕';
+      page.append(x);
+    }
+    li.append(page);
     items.push(li);
     paneStale.add(k);
     paneObserver.observe(b);
+  }
+  if (canAdd) {
+    const end = document.createElement('li');
+    end.className = 'end';
+    end.append(plus(nb.n));
+    items.push(end);
   }
   $('pageThumbs').replaceChildren(...items);
   paneCurrent(editor.currentPage());
@@ -3245,8 +3280,8 @@ function paneCurrent(k) {
   const li = list[k];
   if (!li) return;
   li.classList.add('current');
-  li.querySelector('button').setAttribute('aria-current', 'page');
-  for (const o of list) if (o !== li) o.querySelector('button').removeAttribute('aria-current');
+  li.querySelector('button[data-k]').setAttribute('aria-current', 'page');
+  for (const o of list) if (o !== li) o.querySelector('button[data-k]')?.removeAttribute('aria-current');
   li.scrollIntoView({ block: 'nearest' });
 }
 
@@ -3268,7 +3303,7 @@ function paneAllStale() {
   if (!paneShown()) return;
   const nb = editor.board.pages();
   if (!nb) return;
-  if (paneKey !== `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface}`) { fillPagePane(); return; }
+  if (paneKey !== `${nb.x},${nb.y},${nb.w},${nb.h},${nb.n},${renderer.surface},${readOnly()}`) { fillPagePane(); return; }
   for (let k = 0; k < nb.n; k++) paneStale.add(k);
   schedulePane();
 }
@@ -3935,22 +3970,21 @@ export function start() {
 
   $('boardsBtn').addEventListener('click', () => toggleBoards());
   $('newBoard').addEventListener('click', chooseNewBoard);
-  $('pageAdd').addEventListener('click', () => { finishEdit(); editor.addPage(); });
-  $('pageDel').addEventListener('click', () => {
-    finishEdit();
-    const k = editor.currentPage();
-    editor.deletePage();
-    toast(`Page ${k + 1} deleted: undo (Ctrl+Z, or a two-finger tap) brings it back.`);
-  });
   $('pageUp').addEventListener('click', () => { finishEdit(); editor.movePage(-1); });
   $('pageDown').addEventListener('click', () => { finishEdit(); editor.movePage(1); });
   $('pageNo').addEventListener('click', () => editor.showPage(editor.currentPage()));
   $('pagePaneBtn').addEventListener('click', () => togglePagePane());
   $('pageThumbs').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-k]');
+    const b = e.target.closest('button[data-k], button[data-del], button[data-at]');
     if (!b) return;
     finishEdit();
-    editor.showPage(Number(b.dataset.k));
+    if (b.dataset.k) editor.showPage(Number(b.dataset.k));
+    else if (b.dataset.at) editor.addPage(Number(b.dataset.at));
+    else {
+      const k = Number(b.dataset.del);
+      editor.deletePage(k);
+      toast(`Page ${k + 1} deleted: undo (Ctrl+Z, or a two-finger tap) brings it back.`);
+    }
   });
   $('boardSearch').addEventListener('input', filterBoardList);
   $('boardSearch').addEventListener('keydown', openFirstFound);

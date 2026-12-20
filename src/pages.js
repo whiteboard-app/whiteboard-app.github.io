@@ -70,6 +70,21 @@ export function pageIndexAt(nb, wy) {
   return Math.max(0, Math.min(nb.n - 1, k));
 }
 
+/**
+ * The page in view, for a window showing world y0 to y1: the one most of which is in sight
+ * (the upper of two showing as much), or the one nearest the window's middle if none shows.
+ */
+export function pageInView(nb, y0, y1) {
+  const mid = pageIndexAt(nb, (y0 + y1) / 2);
+  let best = mid, most = 0;
+  for (let k = Math.max(0, mid - 1); k <= Math.min(nb.n - 1, mid + 1); k++) {
+    const top = nb.y + k * step(nb);
+    const seen = Math.min(y1, top + nb.h) - Math.max(y0, top);
+    if (seen > most + 1e-6 * nb.h) { best = k; most = seen; }
+  }
+  return best;
+}
+
 /** The page world point (wx, wy) is on, or -1 if it is on none. */
 export function pageAt(nb, wx, wy) {
   const k = pageIndexAt(nb, wy);

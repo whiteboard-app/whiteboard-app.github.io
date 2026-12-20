@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf } from '../src/pages.js';
+import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf, pageInView } from '../src/pages.js';
 import { Board, makePages, makeStroke, makeText, makeFrame, plain, drawOrder } from '../src/board.js';
 import { Editor } from '../src/editor.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
@@ -151,6 +151,35 @@ test('pages are added, moved and deleted with what is on them, each one undo ste
   assert.deepEqual(ys(one), {});
 });
 
+test('a page is added at any place (before the first, between two, after the last), and any page deleted', () => {
+  const ed = notebook([ink(100, 'a'), ink(step + 100, 'b'), ink(2 * step + 100, 'c')]);
+  ed.addPage(0);
+  assert.deepEqual(ys(ed), { a: step + 100, b: 2 * step + 100, c: 3 * step + 100 }, 'before the first: all move down');
+  assert.equal(ed.currentPage(), 0, 'the new page is shown');
+  ed.undo();
+  ed.addPage(3);
+  assert.deepEqual(ys(ed), { a: 100, b: step + 100, c: 2 * step + 100 }, 'after the last: nothing moves');
+  assert.equal(ed.currentPage(), 3);
+  ed.undo();
+  ed.addPage(2);
+  assert.deepEqual(ys(ed), { a: 100, b: step + 100, c: 3 * step + 100 });
+  ed.undo();
+  // deleting a page above the one in view: the same page stays in view
+  ed.showPage(2);
+  const seen = ed.currentPage();
+  ed.deletePage(0);
+  assert.deepEqual(ys(ed), { b: 100, c: step + 100 });
+  assert.equal(seen, 2);
+  assert.equal(ed.currentPage(), 1, 'c’s page, now the second, still in view');
+  // deleting one below it: the view stays
+  ed.showPage(0);
+  const cam = ed.camera;
+  ed.deletePage(1);
+  assert.equal(ed.camera, cam);
+  ed.deletePage(7);
+  assert.equal(ed.board.pages().n, 1, 'no such page: nothing');
+});
+
 test('on pages, ink is cut at their edges, text is written only on them, pictures land on them', () => {
   const ed = notebook();
   ed.setTool('pen');
@@ -227,4 +256,12 @@ test('a camera for the room right of the pane, and back; the pages a box reaches
   assert.deepEqual(pagesOf(nb, [0, 10, 5, 20]), [0, 0]);
   assert.deepEqual(pagesOf(nb, [0, 900, 5, step + 10]), [0, 1]);
   assert.deepEqual(pagesOf(nb, [0, -500, 5, 9e9]), [0, 2], 'off the pages: the nearest');
+});
+
+test('the page in view is the one most of which shows (the upper of two showing as much)', () => {
+  const nb = nb3();
+  assert.equal(pageInView(nb, -16, -16 + 2 * step), 0, 'two whole pages in sight: the first');
+  assert.equal(pageInView(nb, 800, 1800), 1, 'more of the second');
+  assert.equal(pageInView(nb, 200, 900), 0);
+  assert.equal(pageInView(nb, 9e5, 9e5 + 10), 2, 'past the pages: the nearest');
 });

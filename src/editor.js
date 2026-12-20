@@ -14,7 +14,7 @@ import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 import { collectMacros, definingBoxes, sameLook } from './math.js';
 import { pageLayout, besideBox } from './pdfin.js';
-import { limitView, fitPage, intoArea, outOfArea, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, addPage, deletePage, movePage, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
+import { limitView, fitPage, intoArea, outOfArea, pageIndexAt, pageInView, pageAt, ontoPage, pageRect, clipToPages, addPage, deletePage, movePage, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -930,31 +930,35 @@ export class Editor {
     const nb = this.board.pages();
     if (!nb) return -1;
     const c = this.camera;
-    return pageIndexAt(nb, c.y + this.height / 2 / c.zoom);
+    return pageInView(nb, c.y, c.y + this.height / c.zoom);
   }
 
-  /** Add an empty page after the one in view, and show it. */
-  addPage() {
+  /** Add an empty page at place `at` (0: before the first; n: after the last; by default after the one in view), and show it. */
+  addPage(at = this.currentPage() + 1) {
     const nb = this.board.pages();
     if (!nb || this.board.readOnly) return;
-    const k = this.currentPage();
-    const change = addPage(nb, k, this.board.all(), { move: translate, remake: makePages });
+    at = Math.max(0, Math.min(nb.n, at));
+    const change = addPage(nb, at - 1, this.board.all(), { move: translate, remake: makePages });
     if (!change) return;
     this.board.commit(change.remove, change.add);
-    this.setCamera(this.pageCamera(this.board.pages(), k + 1));
+    this.setCamera(this.pageCamera(this.board.pages(), at));
   }
 
-  /** Delete the page in view with what is on it (undo brings it back). */
-  deletePage() {
+  /**
+   * Delete page k (the one in view if not given) with what is on it (undo brings it back). The
+   * page in view stays in view; if it was k, the one that takes its place is shown.
+   */
+  deletePage(k = this.currentPage()) {
     const nb = this.board.pages();
-    if (!nb || this.board.readOnly) return;
-    const k = this.currentPage();
+    if (!nb || this.board.readOnly || k < 0 || k >= nb.n) return;
+    const cur = this.currentPage();
     const change = deletePage(nb, k, this.board.all(), { move: translate, remake: makePages });
     if (!change) return;
     this.clearSelection();
     this.board.commit(change.remove, change.add);
     const now = this.board.pages();
-    this.setCamera(this.pageCamera(now, Math.min(k, now.n - 1)));
+    if (k === cur) this.setCamera(this.pageCamera(now, Math.min(k, now.n - 1)));
+    else if (k < cur && now.n < nb.n) this.setCamera({ ...this.camera, y: this.camera.y - (nb.h + NOTEBOOK_GAP) });
   }
 
   /** Move the page in view up (-1) or down (+1) a place, and keep it in view. */
