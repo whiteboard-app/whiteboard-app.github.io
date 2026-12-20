@@ -108,7 +108,7 @@ no installation, no account; your boards stay in your browser.
   turn the board in view into pages (around what is on it) or back with the *infinite* /
   *A4 pages* choice at the bottom right. Ink is kept only on the pages: a stroke that runs off
   one is cut at its edge, text is written only on them, and pictures land on them; what lies
-  off them (from before) stays, faded. The view stays near the pages, and *fit* (`Shift+1`)
+  off them (from before) stays, faded. The view stays on the pages (zoomed out at most to a page as wide as the window), and *fit* (`Shift+1`)
   shows the page you are on as wide as the window. Beside it: which page you are on (click:
   that page, as wide as the window; `PageUp` / `PageDown`: the page before or after), ↑ and ↓
   to move the page, *＋ page* to add an empty one after it and *− page* to delete it with what
