@@ -3134,25 +3134,42 @@ function updatePages() {
   $('pageDown').disabled = ro || k === nb.n - 1;
 }
 
+/** screen pixels from the window's top to below the controls there, and from its bottom to above those there (layout) */
+let edgeTop = 64, edgeBottom = 60;
+/** a ＋ before the first page or after the last: this far from the page (screen pixels) */
+const EDGE_PLUS_PX = 22;
+
 /**
- * ＋ in each gap between two pages in sight on the board: adds an empty page there. Not on
- * view-only boards, at the page limit, or while presenting.
+ * ＋ on the board, for each place a page can be added that is in sight: in the gap between
+ * two pages, above the first and below the last (the view may go far enough past them for it
+ * to show clear of the controls: `Editor.setEdgeRoom`). Not on view-only boards, at the page
+ * limit, or while presenting.
  */
 function placePageGaps() {
   const nb = editor.board.pages();
   const box = $('pageGaps');
-  const on = !!nb && !readOnly() && !show && nb.n > 1 && nb.n < MAX_NOTEBOOK_PAGES;
+  const on = !!nb && !readOnly() && !show && nb.n < MAX_NOTEBOOK_PAGES;
+  const room = EDGE_PLUS_PX + 16;
+  editor.setEdgeRoom(on ? { above: edgeTop + room, below: edgeBottom + room } : null);
   box.hidden = !on;
   if (!on) { box.replaceChildren(); return; }
   const c = editor.camera;
   const step = nb.h + NOTEBOOK_GAP;
   const [sx] = toScreen(c, nb.x + nb.w / 2, 0);
-  // the gaps whose middle is in sight (or nearly): between pages at-1 and at
-  const first = Math.max(1, Math.ceil((c.y - 20 / c.zoom - nb.y + NOTEBOOK_GAP / 2) / step));
-  const last = Math.min(nb.n - 1, Math.floor((c.y + (innerHeight + 20) / c.zoom - nb.y + NOTEBOOK_GAP / 2) / step));
+  // where the ＋ for a page at place `at` goes (screen y)
+  const yOf = (at) => {
+    if (at === 0) return toScreen(c, 0, nb.y)[1] - EDGE_PLUS_PX;
+    if (at === nb.n) return toScreen(c, 0, nb.y + nb.n * step - NOTEBOOK_GAP)[1] + EDGE_PLUS_PX;
+    return toScreen(c, 0, nb.y + at * step - NOTEBOOK_GAP / 2)[1];
+  };
+  // the places in sight (or nearly)
+  const first = Math.max(0, Math.floor((c.y - nb.y) / step));
+  const last = Math.min(nb.n, Math.ceil((c.y + innerHeight / c.zoom - nb.y) / step));
   const kids = [];
   for (let at = first; at <= last; at++) {
-    let b = box.children[at - first];
+    const sy = yOf(at);
+    if (sy < -20 || sy > innerHeight + 20) continue;
+    let b = box.children[kids.length];
     if (!b) {
       b = document.createElement('button');
       b.type = 'button';
@@ -3161,10 +3178,9 @@ function placePageGaps() {
     }
     if (b.dataset.at !== String(at)) {
       b.dataset.at = String(at);
-      b.title = `add an empty page between pages ${at} and ${at + 1}`;
+      b.title = `add an empty page ${at === 0 ? 'before the first page' : at === nb.n ? 'after the last page' : `between pages ${at} and ${at + 1}`}`;
       b.setAttribute('aria-label', b.title);
     }
-    const [, sy] = toScreen(c, 0, nb.y + at * step - NOTEBOOK_GAP / 2);
     b.style.left = `${sx}px`;
     b.style.top = `${sy}px`;
     kids.push(b);
@@ -3920,6 +3936,14 @@ function layout() {
     if (e && e.left < 160 && e.top < innerHeight / 2) top = Math.max(top, e.bottom + GAP);
   }
   document.body.style.setProperty('--top-room', `${Math.round(top)}px`);
+  // room for the board's ＋ before the first page and after the last, clear of the controls
+  edgeTop = 12;
+  for (const el of [tl, low ? null : bar, tr]) {
+    const e = el && box(el);
+    if (e && e.top < innerHeight / 2) edgeTop = Math.max(edgeTop, e.bottom);
+  }
+  edgeBottom = b && b.top > innerHeight / 2 ? roomAbove(innerHeight, b.top) : zoomRoom;
+  if (editor) placePageGaps();
   if (paneShown()) editor.setInset(paneRight());
   // the slide shown is fitted between the controls
   if (show && low !== was) showSlide();

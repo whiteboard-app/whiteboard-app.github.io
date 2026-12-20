@@ -265,3 +265,17 @@ test('the page in view is the one most of which shows (the upper of two showing 
   assert.equal(pageInView(nb, 200, 900), 0);
   assert.equal(pageInView(nb, 9e5, 9e5 + 10), 2, 'past the pages: the nearest');
 });
+
+test('the view may go further above the first page and below the last when asked (room for a ＋ there)', () => {
+  const nb = nb3();
+  const z = 2; // above the least zoom (968 / 800)
+  const top = limitView({ x: 0, y: -5000, zoom: z }, nb, 1000, 800, { above: 100, below: 60 });
+  assert.ok(Math.abs(top.y - -100 / z) < 1e-9, 'the first page’s top 100 px down');
+  const bottom = 3 * 1000 + 2 * NOTEBOOK_GAP;
+  const low = limitView({ x: 0, y: 50000, zoom: z }, nb, 1000, 800, { above: 100, below: 60 });
+  assert.ok(Math.abs(low.y + 800 / z - (bottom + 60 / z)) < 1e-9, 'the last page’s bottom 60 px up');
+  // a page shorter than the window: in the middle of the room between the two
+  const one = makePages({ id: 'p', x: 0, y: 0, w: 800, h: 300, n: 1 });
+  const mid = limitView({ x: 0, y: 0, zoom: z }, one, 1000, 800, { above: 100, below: 60 });
+  assert.ok(Math.abs(mid.y + 400 / z - (300 + (60 - 100) / z) / 2) < 1e-9);
+});
