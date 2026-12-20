@@ -227,10 +227,14 @@ function newMeta(id, name = UNTITLED, surface = 'paper') {
   return { id, name, created: now, updated: now, background: 'dots', surface, camera: centred() };
 }
 
-/** Start an empty board, white (paper) or black (blackboard); infinite, or of pages of `format` (pages.js). */
-async function newBoard(surface, format = '') {
+/**
+ * Start an empty board: white (paper) or black (blackboard), infinite or of pages of `format`
+ * (pages.js), on paper `background` (svgfile.js's BACKGROUNDS), called `name`; in the folder shown.
+ */
+async function newBoard({ surface = 'paper', format = '', background = 'dots', name = '' } = {}) {
   const id = newId();
-  const m = { ...newMeta(id, UNTITLED, surface), ...placeHere() };
+  const m = { ...newMeta(id, name.trim() || UNTITLED, SURFACES.includes(surface) ? surface : 'paper'), ...placeHere() };
+  if (BACKGROUNDS.includes(background)) m.background = background;
   const nb = PAGE_FORMATS[format] ? makePages(pagesAround(null, format)) : null;
   if (nb) m.camera = editor.pageCamera(nb, 0);
   await store.putBoard(m, { create: true });
@@ -238,6 +242,48 @@ async function newBoard(surface, format = '') {
   if (nb) await store.saveChange(m, [], [{ ...plain(nb), v: [0, ''] }]);
   location.hash = hashFor(id);
   toggleBoards(false);
+}
+
+// ---- a new board ---------------------------------------------------------------
+
+/** local storage: the choices of the last board made ({surface, format, background}), offered again */
+const NEW_CHOICES = 'whiteboard:newBoard';
+
+function lastChoices() {
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem(NEW_CHOICES) ?? '{}') ?? {}; } catch { /* the defaults */ }
+  return {
+    surface: SURFACES.includes(c.surface) ? c.surface : 'paper',
+    format: c.format === '' || PAGE_FORMATS[c.format] ? c.format : '',
+    background: BACKGROUNDS.includes(c.background) ? c.background : 'dots',
+  };
+}
+
+/** The new board dialog: its name, kind (infinite or pages), colour and paper; made where the library is. */
+function chooseNewBoard() {
+  const d = $('newDialog');
+  const form = $('newForm');
+  const c = lastChoices();
+  const pick = (name, value) => { for (const r of form.elements[name]) r.checked = r.value === value; };
+  pick('newKind', c.format);
+  pick('newSurface', c.surface);
+  pick('newBg', c.background);
+  $('newName').value = '';
+  $('newWhere').textContent = lib.fav ? 'It goes into the library, starred.' : lib.folder ? `It goes into ${lib.folder}.` : 'It goes into the library.';
+  const show = () => { d.dataset.surface = form.elements.newSurface.value; d.dataset.bg = form.elements.newBg.value; };
+  show();
+  form.onchange = show;
+  $('newCancel').onclick = () => d.close();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const choice = { surface: form.elements.newSurface.value, format: form.elements.newKind.value, background: form.elements.newBg.value };
+    try { localStorage.setItem(NEW_CHOICES, JSON.stringify(choice)); } catch { /* not kept */ }
+    const name = $('newName').value;
+    d.close();
+    newBoard({ ...choice, name }).catch(saveFailed);
+  };
+  d.showModal();
+  $('newName').focus();
 }
 
 const surfaceOf = () => (SURFACES.includes(meta?.surface) ? meta.surface : 'paper');
@@ -3705,7 +3751,7 @@ const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(
 function onKeyDown(e) {
   // the library covers the board: none of its keys, and Esc closes the menu, then the library
   if (libOpen()) {
-    if (e.key === 'Escape' && !$('moveDialog').open) {
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
       if (!$('libMenu').hidden) { e.preventDefault(); hideMenu(); }
       else if (!(typing(e.target) && e.target.value)) { e.preventDefault(); toggleBoards(false); } // (a search: the box clears itself)
     }
@@ -3887,8 +3933,7 @@ export function start() {
   addEventListener('blur', () => { editor.spacePan = false; updateCursor(); });
 
   $('boardsBtn').addEventListener('click', () => toggleBoards());
-  $('newBoard').addEventListener('click', () => newBoard('paper', $('newPages').value));
-  $('newBlackboard').addEventListener('click', () => newBoard('blackboard', $('newPages').value));
+  $('newBoard').addEventListener('click', chooseNewBoard);
   $('pageAdd').addEventListener('click', () => { finishEdit(); editor.addPage(); });
   $('pageDel').addEventListener('click', () => {
     finishEdit();

@@ -104,7 +104,7 @@ no installation, no account; your boards stay in your browser.
   the pen and slides does not move the board either: the view goes back when the pen writes.
 - **Paper**: plain, dots, grid or lines (bottom right).
 - **Pages**: a board is infinite, or a notebook of A4 pages (portrait or landscape), one
-  under another: choose it beside *＋ whiteboard* / *＋ blackboard* when making a board; a
+  under another: choose it when making a board (*＋ new board*); a
   board stays as it was made (infinite, or pages portrait, or pages landscape). Ink is kept only on the pages: a stroke that runs off
   one is cut at its edge, text is written only on them, and pictures land on them; what lies
   off them (from before) stays, faded. The view stays on the pages (zoomed out at most to a page as wide as the window), and *fit* (`Shift+1`)
@@ -134,7 +134,7 @@ no installation, no account; your boards stay in your browser.
   back. Whoever starts presenting last is followed (two who start within half a second: the
   same one of them everywhere); a view-only link can present as well. A view zoomed out
   beyond what a much smaller window can show is shown by its middle, and the bar says so.
-- **White or black**: start a *whiteboard* or a *blackboard* (☰), or switch a board with
+- **White or black**: choose it when making a board (*＋ new board*), or switch a board with
   *white / black* at the bottom. What is drawn shows on either: on the blackboard black ink
   is white chalk and dark colours are shown lighter, and back on white they are as drawn.
   Highlighter lightens the blackboard, but over a picture (a PDF's page) it marks as on
@@ -144,7 +144,9 @@ no installation, no account; your boards stay in your browser.
   clicking its name. The library covers the window (`Esc` goes back to the board): a picture
   of each board (made a few seconds after you stop drawing, and when you leave it), in
   folders (＋ *folder*; folders in folders), sorted by when they changed, were made, or by
-  name. A new board, or one opened from a file, goes into the folder shown. The ☆ on a board
+  name. *＋ new board* asks for its name and shows, as small pictures, what it can be:
+  infinite, A4 pages or A4 landscape pages; white or black; plain, dots, grid or lines (the
+  last choices are offered again). A new board, or one opened from a file, goes into the folder shown. The ☆ on a board
   makes it a favourite (*Favourites* shows them together), and its ⋯ menu opens, renames,
   duplicates, moves (to another folder) or deletes it; a folder's renames, moves or deletes it
   (its boards are kept: they go up a folder). *find a board…* looks in every folder for the
