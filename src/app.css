@@ -305,6 +305,7 @@ button.mode { padding: 3px 8px; }
 }
 .panel .row { display: flex; gap: 6px; }
 .panel .row button { border-color: var(--rule-soft); }
+.boardlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .boardsearch { min-height: 32px; padding: 0 10px; border: 1px solid var(--rule-soft); border-radius: 7px; background: var(--plate); }
 
 /* ---- the library: every board, full screen ----------------------------------- */
