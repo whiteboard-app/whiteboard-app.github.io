@@ -75,6 +75,8 @@ export class Editor {
     this.width = 800;
     /** screen pixels on the left kept clear of pages (setInset) */
     this.left = 0;
+    /** screen pixels the view may show above the first page and below the last (setEdgeRoom) */
+    this.edgeRoom = null;
     this.height = 600;
     this.tool = 'pen';
     this.styles = {
@@ -162,11 +164,22 @@ export class Editor {
     else this.setCamera(this.camera);
   }
 
+  /**
+   * Let the view go `above` screen pixels above the first page and `below` below the last
+   * (null: the usual margin), for what is put there (ui.js: a ＋ clear of the controls).
+   */
+  setEdgeRoom(room) {
+    const same = (a, b) => (a && b ? a.above === b.above && a.below === b.below : a === b);
+    if (same(room, this.edgeRoom)) return;
+    this.edgeRoom = room;
+    this.setCamera(this.camera);
+  }
+
   /** On a board of pages, the view keeps on them (pages.js), right of the inset. */
   #limit(c) {
     const nb = this.board.pages();
     if (!nb || !this.width) return c;
-    return outOfArea(limitView(intoArea(c, this.left), nb, this.width - this.left, this.height), this.left);
+    return outOfArea(limitView(intoArea(c, this.left), nb, this.width - this.left, this.height, this.edgeRoom ?? undefined), this.left);
   }
 
   /** A camera showing page k of `nb` as wide as the room right of the inset (`fitPage`'s options). */

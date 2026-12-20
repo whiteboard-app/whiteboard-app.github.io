@@ -176,8 +176,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   of it as the window (`intoArea` / `outOfArea`, `pageCamera`). Pages are added and deleted
   in the pane: a ＋ before each picture and after the last (`Editor.addPage(at)`; seen only
   under the pointer where one can hover), a ✕ on each (`Editor.deletePage(k)`; none on a lone
-  page); and on the board, a ＋ in each gap between two pages in sight (`placePageGaps`:
-  buttons over the canvas in `#pageGaps`, placed on every view change). The page in view (`currentPage`) is the one
+  page); and on the board, a ＋ in each gap between two pages in sight, above the first and
+  below the last (`placePageGaps`: buttons over the canvas in `#pageGaps`, placed on every
+  view change; `Editor.setEdgeRoom` lets the view go far enough past the ends, `limitView`'s
+  `above` / `below`, for those to show clear of the controls). The page in view (`currentPage`) is the one
   most of which shows (`pageInView`). render.js paints the desk
   (`LOOK.desk`), the sheets in sight with the paper's pattern clipped to them, the tiles,
   then a veil of the desk's colour off the pages (`OFF_PAGE_VEIL`: what is there shows

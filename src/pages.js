@@ -150,17 +150,18 @@ function clipSegment(ax, ay, bx, by, x0, y0, x1, y1) {
 /**
  * The camera, kept on the pages: zoomed out no further than a page as wide as the window
  * (`fitPage`'s zoom, about the window's middle), and moved so that the window shows nothing
- * past the pages' sides, nor above the first or below the last (beyond `FIT_MARGIN`); if the
- * pages are narrower or shorter than the window, they are in its middle that way. `vw` × `vh`:
- * the window, in screen pixels.
+ * past the pages' sides (beyond `FIT_MARGIN`), nor more than `above` screen pixels above the
+ * first or `below` below the last (room for the ＋ there, ui.js); if the pages are narrower or
+ * shorter than the window, they are in its middle that way. `vw` × `vh`: the window, in screen
+ * pixels.
  */
-export function limitView(c, nb, vw, vh) {
+export function limitView(c, nb, vw, vh, { above = FIT_MARGIN, below = FIT_MARGIN } = {}) {
   const [x0, y0, x1, y1] = columnBox(nb);
   const zoom = Math.max(c.zoom, leastZoom(nb, vw));
   const cx = c.x + vw / 2 / c.zoom, cy = c.y + vh / 2 / c.zoom;
   const m = FIT_MARGIN / zoom;
-  const within = (v, lo, hi, half) => (hi - lo + 2 * m <= 2 * half ? (lo + hi) / 2 : Math.max(lo - m + half, Math.min(hi + m - half, v)));
-  const nx = within(cx, x0, x1, vw / 2 / zoom), ny = within(cy, y0, y1, vh / 2 / zoom);
+  const within = (v, lo, hi, half) => (hi - lo <= 2 * half ? (lo + hi) / 2 : Math.max(lo + half, Math.min(hi - half, v)));
+  const nx = within(cx, x0 - m, x1 + m, vw / 2 / zoom), ny = within(cy, y0 - above / zoom, y1 + below / zoom, vh / 2 / zoom);
   return nx === cx && ny === cy && zoom === c.zoom ? c : { x: nx - vw / 2 / zoom, y: ny - vh / 2 / zoom, zoom };
 }
 
