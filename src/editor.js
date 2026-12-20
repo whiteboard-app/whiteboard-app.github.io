@@ -14,7 +14,7 @@ import { recognize, shapePoints, straightEnd, HOLD_MS } from './shapes.js';
 import { labelAt, contents, defaultName, nextOrder, reorder, cleanName, MIN_FRAME_PX } from './frames.js';
 import { collectMacros, definingBoxes, sameLook } from './math.js';
 import { pageLayout, besideBox } from './pdfin.js';
-import { limitView, fitPage, intoArea, outOfArea, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, pagesAround, addPage, deletePage, movePage, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
+import { limitView, fitPage, intoArea, outOfArea, pageIndexAt, pageAt, ontoPage, pageRect, clipToPages, addPage, deletePage, movePage, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES } from './pages.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
@@ -934,21 +934,16 @@ export class Editor {
   }
 
   /**
-   * Make the board one of pages of `format` (pages.js's PAGE_FORMATS), around what is on it,
-   * or of other pages (kept where they are, as many); null: infinite again. One step.
+   * On a board of pages, make its pages of `format` (pages.js's PAGE_FORMATS: portrait or
+   * landscape), where they are, as many. One step. A board is made infinite or of pages
+   * (ui.js's `newBoard`) and stays so: an infinite board does not become one of pages, nor back.
    */
-  setPages(format) {
+  setPageFormat(format) {
     if (this.board.readOnly) return;
     const nb = this.board.pages();
-    if (!format) { if (nb) this.board.commit([nb], []); return; }
     const size = PAGE_FORMATS[format];
-    if (!size) return;
-    if (nb) {
-      if (nb.w === size[0] && nb.h === size[1]) return;
-      this.board.commit([nb], [makePages({ ...nb, w: size[0], h: size[1] })]);
-    } else {
-      this.board.commit([], [makePages({ ...pagesAround(this.board.bounds(), format), z: 0 })]);
-    }
+    if (!nb || !size || (nb.w === size[0] && nb.h === size[1])) return;
+    this.board.commit([nb], [makePages({ ...nb, w: size[0], h: size[1] })]);
     this.setCamera(this.pageCamera(this.board.pages(), this.currentPage()));
   }
 

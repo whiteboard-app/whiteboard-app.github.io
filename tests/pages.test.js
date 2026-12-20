@@ -171,22 +171,21 @@ test('on pages, ink is cut at their edges, text is written only on them, picture
   assert.ok(pic.x + pic.w / 2 <= 800 && pic.y + pic.h / 2 <= 3 * step, 'onto the nearest page');
 });
 
-test('an infinite board becomes one of pages around what is on it, and back, in one step each', () => {
-  const ed = new Editor(new Board([ink(100, 'a'), ink(2500, 'b')]));
-  ed.setViewport(1000, 800);
-  ed.setPages('a4');
-  const nb = ed.board.pages();
-  assert.ok(nb.y < 100 && nb.n === 3 && pageRect(nb, 2)[3] > 2500, `${nb.y} ${nb.n}`);
-  ed.setPages('a4-landscape');
+test('a board stays infinite or of pages; the pages turn landscape and back, in one step', () => {
+  const flat = new Editor(new Board([ink(100, 'a')]));
+  flat.setViewport(1000, 800);
+  flat.setPageFormat('a4');
+  assert.equal(flat.board.pages(), null, 'an infinite board does not become one of pages');
+  const ed = notebook([ink(100, 'a')]);
+  ed.setPageFormat('a4-landscape');
   assert.equal(formatOf(ed.board.pages()), 'a4-landscape');
-  ed.setPages(null);
-  assert.equal(ed.board.pages(), null);
+  assert.equal(ed.board.pages().n, 3, 'as many pages');
+  ed.setPageFormat(null);
+  ed.setPageFormat('nonsense');
+  assert.equal(formatOf(ed.board.pages()), 'a4-landscape', 'pages stay pages');
   ed.undo();
-  ed.undo();
-  assert.equal(formatOf(ed.board.pages()), 'a4');
-  ed.undo();
-  assert.equal(ed.board.pages(), null);
-  assert.deepEqual(ys(ed), { a: 100, b: 2500 }, 'nothing moved');
+  assert.equal(ed.board.pages().w, 800);
+  assert.deepEqual(ys(ed), { a: 100 }, 'nothing moved');
 });
 
 test('a PDF imported into pages comes in as new pages after the one in view, fitted', () => {

@@ -3076,7 +3076,9 @@ function updateHistory() {
 function updatePages() {
   const nb = editor.board.pages();
   const ro = readOnly();
-  $('pages').value = nb ? formatOf(nb) ?? 'a4' : '';
+  // the pages' format: portrait or landscape (a board stays infinite or of pages as made)
+  $('pages').hidden = !nb;
+  $('pages').value = nb ? formatOf(nb) ?? 'a4' : 'a4';
   $('pages').disabled = ro;
   $('pageBar').hidden = !nb;
   syncPagePane();
@@ -3893,9 +3895,7 @@ export function start() {
   $('newBlackboard').addEventListener('click', () => newBoard('blackboard', $('newPages').value));
   $('pages').addEventListener('change', (e) => {
     finishEdit();
-    const had = editor.board.pages();
-    editor.setPages(e.target.value || null);
-    if (had && !editor.board.pages()) toast('The board is infinite again; undo gives the pages back.');
+    editor.setPageFormat(e.target.value);
     updatePages();
   });
   $('pageAdd').addEventListener('click', () => { finishEdit(); editor.addPage(); });
