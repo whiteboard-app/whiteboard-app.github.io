@@ -171,21 +171,8 @@ test('on pages, ink is cut at their edges, text is written only on them, picture
   assert.ok(pic.x + pic.w / 2 <= 800 && pic.y + pic.h / 2 <= 3 * step, 'onto the nearest page');
 });
 
-test('a board stays infinite or of pages; the pages turn landscape and back, in one step', () => {
-  const flat = new Editor(new Board([ink(100, 'a')]));
-  flat.setViewport(1000, 800);
-  flat.setPageFormat('a4');
-  assert.equal(flat.board.pages(), null, 'an infinite board does not become one of pages');
-  const ed = notebook([ink(100, 'a')]);
-  ed.setPageFormat('a4-landscape');
-  assert.equal(formatOf(ed.board.pages()), 'a4-landscape');
-  assert.equal(ed.board.pages().n, 3, 'as many pages');
-  ed.setPageFormat(null);
-  ed.setPageFormat('nonsense');
-  assert.equal(formatOf(ed.board.pages()), 'a4-landscape', 'pages stay pages');
-  ed.undo();
-  assert.equal(ed.board.pages().w, 800);
-  assert.deepEqual(ys(ed), { a: 100 }, 'nothing moved');
+test('the editor offers no way to change what a board is made of: infinite, or pages of one format', () => {
+  for (const m of ['setPages', 'setPageFormat']) assert.equal(typeof Editor.prototype[m], 'undefined', m);
 });
 
 test('a PDF imported into pages comes in as new pages after the one in view, fitted', () => {

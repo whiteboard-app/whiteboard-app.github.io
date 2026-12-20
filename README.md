@@ -105,8 +105,7 @@ no installation, no account; your boards stay in your browser.
 - **Paper**: plain, dots, grid or lines (bottom right).
 - **Pages**: a board is infinite, or a notebook of A4 pages (portrait or landscape), one
   under another: choose it beside *＋ whiteboard* / *＋ blackboard* when making a board; a
-  board stays as it was made (on a board of pages, the choice at the bottom right turns its
-  pages portrait or landscape). Ink is kept only on the pages: a stroke that runs off
+  board stays as it was made (infinite, or pages portrait, or pages landscape). Ink is kept only on the pages: a stroke that runs off
   one is cut at its edge, text is written only on them, and pictures land on them; what lies
   off them (from before) stays, faded. The view stays on the pages (zoomed out at most to a page as wide as the window), and *fit* (`Shift+1`)
   shows the page you are on as wide as the window. Beside it: ▤ shows the pages in a pane on

@@ -2,7 +2,7 @@
 // editor, the editor to the renderer, and boards to the browser's storage.
 
 import { Board, makeItem, makeText, makePages, plain, newId, changeBounds, MAX_TEXT, MAX_FRAME_NAME } from './board.js';
-import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, formatOf, notebookOf, pageRect, pagesOf } from './pages.js';
+import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, pagesAround, fitPage, notebookOf, pageRect, pagesOf } from './pages.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
 import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
@@ -3072,14 +3072,10 @@ function updateHistory() {
   $('redo').disabled = !editor.board.canRedo;
 }
 
-/** The view bar's pages: the board's kind, and on a board of pages which page is in view. */
+/** The view bar's pages: on a board of pages, which page is in view. */
 function updatePages() {
   const nb = editor.board.pages();
   const ro = readOnly();
-  // the pages' format: portrait or landscape (a board stays infinite or of pages as made)
-  $('pages').hidden = !nb;
-  $('pages').value = nb ? formatOf(nb) ?? 'a4' : 'a4';
-  $('pages').disabled = ro;
   $('pageBar').hidden = !nb;
   syncPagePane();
   if (!nb) return;
@@ -3893,11 +3889,6 @@ export function start() {
   $('boardsBtn').addEventListener('click', () => toggleBoards());
   $('newBoard').addEventListener('click', () => newBoard('paper', $('newPages').value));
   $('newBlackboard').addEventListener('click', () => newBoard('blackboard', $('newPages').value));
-  $('pages').addEventListener('change', (e) => {
-    finishEdit();
-    editor.setPageFormat(e.target.value);
-    updatePages();
-  });
   $('pageAdd').addEventListener('click', () => { finishEdit(); editor.addPage(); });
   $('pageDel').addEventListener('click', () => {
     finishEdit();
