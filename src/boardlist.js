@@ -6,7 +6,7 @@
 // search finds.
 
 /** A board's picture, in CSS pixels (drawn at twice that, for sharp screens). */
-export const THUMB_W = 160, THUMB_H = 100;
+export const THUMB_W = 240, THUMB_H = 150;
 /** Room left around a board's drawing in its picture, in CSS pixels. */
 const THUMB_PAD = 6;
 /** How much text of a board is kept to be found by, at most (characters). */

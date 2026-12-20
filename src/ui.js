@@ -28,7 +28,8 @@ import { SURFACES, inkOn, lookOf } from './surface.js';
 import { versionLabel, newerBuild, UPDATE_EVERY_MS, UPDATE_GAP_MS } from './version.js';
 import { Presenters, viewField } from './follow.js';
 import { PALETTE, readColor, colorName, defaultColor, OwnColor, textOn, initials, readPresence, presenceFields, pickAvatars } from './people.js';
-import { findText, boardMatches } from './boardlist.js';
+import { findText, boardMatches, fold } from './boardlist.js';
+import { SORTS, normFolder, cleanSegment, folderOf, parentOf, folderName, crumbs, isWithin, allFolders, subfolders, sortBoards, countIn, movedFolder, copyName } from './library.js';
 import { Touches } from './touch.js';
 import { usedAssets, sweepDue, formatBytes } from './assets.js';
 import { barFitsTop, leftRoom, roomAbove } from './layout.js';
@@ -210,7 +211,7 @@ async function makeThumb() {
     await store.putThumb({ id: m.id, blob, find, at: Date.now() });
     // pictures or text boxes were still being loaded: once more, a little later
     if (!complete && meta === m && !thumbStale && thumbTries-- > 0) scheduleThumb();
-    if (!$('boardsPanel').hidden) showThumb(m.id, blob, find);
+    if (libOpen()) showThumb(m.id, blob, find);
   } catch (err) {
     console.warn('board picture not made:', err);
   }
@@ -228,7 +229,7 @@ function newMeta(id, name = UNTITLED, surface = 'paper') {
 /** Start an empty board, white (paper) or black (blackboard); infinite, or of pages of `format` (pages.js). */
 async function newBoard(surface, format = '') {
   const id = newId();
-  const m = newMeta(id, UNTITLED, surface);
+  const m = { ...newMeta(id, UNTITLED, surface), ...placeHere() };
   const nb = PAGE_FORMATS[format] ? makePages(pagesAround(null, format)) : null;
   if (nb) m.camera = fitPage(nb, 0, innerWidth, innerHeight);
   await store.putBoard(m, { create: true });
@@ -316,7 +317,7 @@ async function openBoard(id) {
   renderer.invalidateAll();
   localStorage.setItem(LAST, id);
   showMeta();
-  if (!$('boardsPanel').hidden) await fillBoardList();
+  if (libOpen()) await fillBoardList();
   // a board from before pictures were kept (or from a file): one once its pictures are loaded
   if (!(await store.hasThumb(id).catch(() => true)) && meta === m) scheduleThumb(1500);
   updateGitHub();
@@ -352,12 +353,43 @@ function navigate() {
   });
 }
 
-/** blob: URLs of the pictures in the boards panel, let go when it is filled again */
+// ---- the library ----------------------------------------------------------------
+//
+// Every board of this browser, full screen, in folders (library.js): a grid of the boards'
+// pictures, the folders first, and the favourites in one place. Each has a ⋯ menu (open,
+// rename, duplicate, move, delete); the star makes a board a favourite. Everything is drawn
+// once (fillBoardList), and which folder is shown, or what a search finds, only hides and
+// shows (filterBoardList). Folders with nothing in them are kept in local storage (FOLDERS).
+
+const FOLDERS = 'whiteboard:folders', SORT = 'whiteboard:sort', AT_FOLDER = 'whiteboard:folder';
+/** what the library shows: a folder ('' : the top), or the favourites */
+let lib = { folder: '', fav: false };
+/** the boards in the library as last read (fillBoardList) */
+let libBoards = [];
+
+const libOpen = () => !$('library').hidden;
+
+function keptFolders() {
+  try {
+    const f = JSON.parse(localStorage.getItem(FOLDERS) ?? '[]');
+    return Array.isArray(f) ? f.filter((x) => typeof x === 'string').map(normFolder).filter(Boolean) : [];
+  } catch { return []; }
+}
+function keepFolders(list) {
+  try { localStorage.setItem(FOLDERS, JSON.stringify([...new Set(list.map(normFolder).filter(Boolean))])); } catch { /* not kept while empty */ }
+}
+function sortBy() {
+  try { const s = localStorage.getItem(SORT); return SORTS.includes(s) ? s : 'updated'; } catch { return 'updated'; }
+}
+/** Where a board made now goes: the folder shown (a favourite, if the favourites are). */
+const placeHere = () => (!libOpen() ? {} : lib.fav ? { fav: true } : lib.folder ? { folder: lib.folder } : {});
+
+/** blob: URLs of the pictures in the library, let go when it is filled again */
 let thumbURLs = [];
-/** each row of the boards panel: what it is found by */
+/** each tile of the library: what it is and what it is found by */
 const rowFind = new WeakMap();
 
-/** A board's picture in the list: its image, or a blank of its surface while it has none. */
+/** A board's picture: its image, or a blank of its surface while it has none. */
 function thumbEl(b, blob) {
   const box = document.createElement('span');
   box.className = `thumb ${b.surface === 'blackboard' ? 'blackboard' : 'paper'}`;
@@ -374,40 +406,110 @@ function thumbEl(b, blob) {
   return box;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** A small drawing of lines (`d`: path data each) in a 24 × 24 box. */
+function icon(...d) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const p of d) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', p);
+    svg.append(path);
+  }
+  return svg;
+}
+const FOLDER_ICON = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
+const STAR_ICON = 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z';
+
+function span(cls, text) {
+  const s = document.createElement('span');
+  s.className = cls;
+  s.textContent = text;
+  return s;
+}
+
+function moreButton(what, onClick) {
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'icon more';
+  more.title = `more for “${what}”: rename, move, delete…`;
+  more.setAttribute('aria-label', more.title);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.textContent = '⋯';
+  more.addEventListener('click', (e) => { e.stopPropagation(); onClick(more); });
+  return more;
+}
+
+const boardsCount = (n) => (n === 1 ? '1 board' : `${n} boards`);
+
+/** A folder's tile (or the favourites', `fav`): opened by a click, with its menu. */
+function folderTile(path, n, fav = false) {
+  const li = document.createElement('li');
+  li.className = `folder${fav ? ' favs' : ''}`;
+  rowFind.set(li, fav ? { kind: 'fav' } : { kind: 'folder', path });
+  const name = fav ? 'Favourites' : folderName(path);
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'open';
+  open.title = `open “${name}”`;
+  const pic = span('thumb foldericon', '');
+  pic.append(icon(fav ? STAR_ICON : FOLDER_ICON));
+  open.append(pic, span('name', name), span('when', boardsCount(n)));
+  open.addEventListener('click', () => goFolder(fav ? '' : path, fav));
+  li.append(open);
+  if (!fav) li.append(moreButton(name, (btn) => folderMenu(path, btn)));
+  return li;
+}
+
+/** A board's tile: its picture opens it; the star, and its menu. */
+function boardTile(b, t) {
+  const li = document.createElement('li');
+  li.className = 'card';
+  li.dataset.id = b.id;
+  if (b.id === meta?.id) li.classList.add('current');
+  const folder = folderOf(b);
+  rowFind.set(li, { kind: 'board', name: b.name, find: typeof t?.find === 'string' ? t.find : '', folder, fav: !!b.fav });
+  const open = document.createElement('a');
+  open.className = 'open';
+  open.href = hashFor(b.id);
+  open.title = `open “${b.name}”`;
+  open.addEventListener('click', () => toggleBoards(false));
+  const when = new Date(b.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  open.append(thumbEl(b, t?.blob instanceof Blob ? t.blob : null), span('name', b.name), span('when', when), span('where', folder ? `in ${folder.replaceAll('/', ' › ')}` : 'in the library'));
+  const star = document.createElement('button');
+  star.type = 'button';
+  star.className = 'icon star';
+  star.setAttribute('aria-pressed', String(!!b.fav));
+  star.title = b.fav ? 'a favourite: click to take it out' : 'make it a favourite';
+  star.setAttribute('aria-label', star.title);
+  star.append(icon(STAR_ICON));
+  star.addEventListener('click', () => libAct(() => store.setPlace(b.id, { fav: !b.fav })));
+  li.append(open, star, moreButton(b.name, (btn) => boardMenu(b, btn)));
+  return li;
+}
+
 /** boards' text being read to be found by (fillBoardList): "none found" would be early */
 let indexing = false;
 
+/** Draw the library anew: every folder and board, then show the ones in view. */
 async function fillBoardList() {
   const list = $('boardList');
   const [boards, thumbs] = await Promise.all([store.listBoards(), store.listThumbs().catch(() => new Map())]);
   for (const u of thumbURLs) URL.revokeObjectURL(u);
   thumbURLs = [];
-  list.replaceChildren(...boards.map((b) => {
-    const t = thumbs.get(b.id);
-    const li = document.createElement('li');
-    li.dataset.id = b.id;
-    if (b.id === meta?.id) li.className = 'current';
-    rowFind.set(li, { name: b.name, find: typeof t?.find === 'string' ? t.find : '' });
-    const open = document.createElement('a');
-    open.href = hashFor(b.id);
-    open.title = `open “${b.name}”`;
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent = b.name;
-    const when = document.createElement('span');
-    when.className = 'when';
-    when.textContent = new Date(b.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-    open.append(thumbEl(b, t?.blob instanceof Blob ? t.blob : null), name, when);
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'icon danger';
-    del.title = `delete “${b.name}”`;
-    del.setAttribute('aria-label', del.title);
-    del.textContent = '✕';
-    del.addEventListener('click', () => removeBoard(b));
-    li.append(open, del);
-    return li;
-  }));
+  libBoards = boards;
+  const folders = allFolders(boards, keptFolders());
+  if (lib.folder && !folders.has(lib.folder)) lib.folder = ''; // gone (renamed in another tab, say)
+  $('libSort').value = sortBy();
+  const tiles = [];
+  const favs = boards.filter((b) => b.fav).length;
+  if (favs) tiles.push(folderTile('', favs, true));
+  // the folders, each with those in it after it, by name
+  const walk = (p) => { for (const f of subfolders(folders, p)) { tiles.push(folderTile(f, countIn(boards, f))); walk(f); } };
+  walk('');
+  for (const b of sortBoards(boards, sortBy())) tiles.push(boardTile(b, thumbs.get(b.id)));
+  list.replaceChildren(...tiles);
   filterBoardList();
   // boards from before their text was kept to be found by (not opened since): read it now
   const missing = boards.filter((b) => !thumbs.has(b.id));
@@ -432,19 +534,60 @@ async function indexBoards(boards) {
   }
 }
 
-/** Show only the boards the search box finds. */
+/**
+ * Show what is in view: the folders and boards of the folder shown (or the favourites), or,
+ * while searching, every board found, wherever it is.
+ */
 function filterBoardList() {
   const q = $('boardSearch').value;
+  const searching = fold(q) !== '';
   let shown = 0;
   for (const li of $('boardList').children) {
     const f = rowFind.get(li);
-    li.hidden = !!f && !boardMatches(q, f.name, f.find);
-    if (!li.hidden) shown++;
+    if (!f) continue;
+    let show;
+    if (f.kind === 'fav') show = !searching && !lib.fav && !lib.folder;
+    else if (f.kind === 'folder') show = !searching && !lib.fav && parentOf(f.path) === lib.folder;
+    else show = searching ? boardMatches(q, f.name, f.find) : lib.fav ? f.fav : f.folder === lib.folder;
+    li.hidden = !show;
+    if (show) shown++;
   }
-  $('boardNone').hidden = shown > 0 || !$('boardList').children.length || indexing;
+  $('library').classList.toggle('flat', searching || lib.fav);
+  $('boardNone').hidden = !searching || shown > 0 || indexing;
+  $('libEmpty').hidden = searching || shown > 0;
+  showCrumbs(searching);
 }
 
-/** The open board's new picture, into its row of the boards panel. */
+/** The path to the folder shown, each folder on it a button to go there. */
+function showCrumbs(searching) {
+  const parts = searching ? [{ name: 'Found', path: null }]
+    : lib.fav ? [{ name: 'Library', path: '' }, { name: 'Favourites', path: null }]
+      : crumbs(lib.folder);
+  const out = [];
+  parts.forEach((c, i) => {
+    if (i) out.push(span('sep', '›'));
+    if (i === parts.length - 1 || c.path === null) { out.push(span('here', c.name)); return; }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = c.name;
+    b.title = `go to “${c.name}”`;
+    b.addEventListener('click', () => goFolder(c.path));
+    out.push(b);
+  });
+  $('libCrumbs').replaceChildren(...out);
+}
+
+/** Show folder `path` (or the favourites). */
+function goFolder(path, fav = false) {
+  lib = { folder: path, fav };
+  try { localStorage.setItem(AT_FOLDER, fav ? '' : path); } catch { /* the top, next time */ }
+  if ($('boardSearch').value) $('boardSearch').value = '';
+  hideMenu();
+  filterBoardList();
+  $('library').scrollTop = 0;
+}
+
+/** The open board's new picture, into its tile. */
 function showThumb(id, blob, find) {
   for (const li of $('boardList').children) {
     if (li.dataset.id !== id) continue;
@@ -461,8 +604,168 @@ function showThumb(id, blob, find) {
 /** Enter in the search box: open the first board it finds. */
 function openFirstFound(e) {
   if (e.key !== 'Enter') return;
-  const li = [...$('boardList').children].find((el) => !el.hidden);
-  if (li?.dataset.id) { e.preventDefault(); location.hash = hashFor(li.dataset.id); toggleBoards(false); }
+  const li = [...$('boardList').children].find((el) => !el.hidden && el.dataset.id);
+  if (li) { e.preventDefault(); location.hash = hashFor(li.dataset.id); toggleBoards(false); }
+}
+
+/** Do a change to the library, then draw it anew; say so if it failed. */
+async function libAct(fn) {
+  try { await fn(); } catch (err) { console.error(err); toast(`The library was not changed: ${err?.message ?? err}`, 8000); }
+  await fillBoardList();
+}
+
+// the ⋯ menu
+
+function showMenu(anchor, entries) {
+  const m = $('libMenu');
+  m.replaceChildren(...entries.map(([label, fn, danger]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = label;
+    if (danger) b.className = 'danger';
+    b.addEventListener('click', () => { hideMenu(); fn(); });
+    return b;
+  }));
+  m.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.right - w))}px`;
+  m.style.top = `${r.bottom + 4 + h <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
+  m.querySelector('button')?.focus();
+}
+function hideMenu() { $('libMenu').hidden = true; }
+
+function boardMenu(b, btn) {
+  showMenu(btn, [
+    ['open', () => { location.hash = hashFor(b.id); toggleBoards(false); }],
+    ['rename…', () => renameBoard(b)],
+    ['duplicate', () => duplicateBoard(b)],
+    ['move to…', () => moveBoard(b)],
+    [b.fav ? 'no longer a favourite' : 'make it a favourite', () => libAct(() => store.setPlace(b.id, { fav: !b.fav }))],
+    ['delete…', () => removeBoard(b), true],
+  ]);
+}
+
+function folderMenu(path, btn) {
+  showMenu(btn, [
+    ['open', () => goFolder(path)],
+    ['rename…', () => renameFolder(path)],
+    ['move to…', () => moveFolder(path)],
+    ['delete…', () => deleteFolder(path), true],
+  ]);
+}
+
+// what the menu does
+
+async function renameBoard(b) {
+  const name = prompt('The board’s new name:', b.name)?.trim();
+  if (!name || name === b.name) return;
+  if (b.id === meta?.id) { $('boardName').value = name; rename(); await fillBoardList(); return; }
+  await libAct(async () => {
+    // a name stamped past every change the board has seen, so that it wins when shared
+    const r = new Replica(PEER);
+    for (const it of await store.loadItems(b.id)) r.see(it.v);
+    r.see(b.nameV);
+    await store.putBoard({ ...b, name, nameV: r.tick(), updated: Date.now() });
+  });
+}
+
+async function duplicateBoard(b) {
+  if (b.id === meta?.id) await flush();
+  const { share, shared, github, nameV, fav, ...rest } = b;
+  const now = Date.now();
+  const copy = { ...rest, id: newId(), name: copyName(b.name, libBoards.map((x) => x.name)), created: now, updated: now };
+  await libAct(() => store.copyBoard(b.id, copy));
+  toast(`“${copy.name}” made.`);
+}
+
+/** The folder chosen in the move dialog: '' for the top, null if none was. `not`: a folder it may not go into (with what is in it). */
+function chooseFolder(what, not = null) {
+  const sel = $('moveTo');
+  const option = (value, label, disabled = false) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    o.disabled = disabled;
+    return o;
+  };
+  const folders = [...allFolders(libBoards, keptFolders())];
+  const tree = [];
+  const walk = (p, depth) => { for (const f of subfolders(folders, p)) { tree.push([f, depth]); walk(f, depth + 1); } };
+  walk('', 1);
+  sel.replaceChildren(option('', 'Library (the top)'), ...tree.map(([f, d]) => option(f, `${'\u00a0\u00a0'.repeat(d)}${folderName(f)}`, not !== null && isWithin(f, not))), option('\n', '＋ a new folder…'));
+  sel.value = lib.fav ? '' : lib.folder;
+  if (sel.selectedOptions[0]?.disabled) sel.value = '';
+  $('moveWhat').textContent = what;
+  const d = $('moveDialog');
+  return new Promise((resolve) => {
+    const finish = (v) => { d.close(); $('moveOk').onclick = $('moveCancel').onclick = d.onclose = null; resolve(v); };
+    $('moveOk').onclick = () => {
+      if (sel.value !== '\n') return finish(sel.value);
+      const name = cleanSegment(prompt(`The new folder’s name (in ${lib.folder || 'the library'}):`) ?? '');
+      if (!name) return;
+      const path = normFolder(lib.fav ? name : `${lib.folder}/${name}`);
+      keepFolders([...keptFolders(), path]);
+      finish(path);
+    };
+    $('moveCancel').onclick = () => finish(null);
+    d.onclose = () => finish(null);
+    d.showModal();
+  });
+}
+
+async function moveBoard(b) {
+  const to = await chooseFolder(`Move “${b.name}” to:`);
+  if (to === null || to === folderOf(b)) { await fillBoardList(); return; }
+  await libAct(() => store.setPlace(b.id, { folder: to }));
+}
+
+/** Folder `from` becomes `to`, with what is in it (moved, or renamed): folders kept, boards, and the view. */
+async function refolder(from, to) {
+  if (!to || to === from) return;
+  await libAct(async () => {
+    keepFolders(keptFolders().map((f) => movedFolder(f, from, to)));
+    for (const b of libBoards) {
+      const f = folderOf(b);
+      if (isWithin(f, from)) await store.setPlace(b.id, { folder: movedFolder(f, from, to) });
+    }
+    if (!lib.fav && isWithin(lib.folder, from) && lib.folder) lib.folder = movedFolder(lib.folder, from, to);
+  });
+}
+
+async function renameFolder(path) {
+  const name = cleanSegment(prompt('The folder’s new name:', folderName(path)) ?? '');
+  if (!name) return;
+  const p = parentOf(path);
+  await refolder(path, normFolder(p ? `${p}/${name}` : name));
+}
+
+async function moveFolder(path) {
+  const to = await chooseFolder(`Move the folder “${folderName(path)}”, with what is in it, to:`, path);
+  if (to === null) { await fillBoardList(); return; }
+  await refolder(path, normFolder(to ? `${to}/${folderName(path)}` : folderName(path)));
+}
+
+async function deleteFolder(path) {
+  const n = countIn(libBoards, path), up = parentOf(path);
+  const there = up ? `“${folderName(up)}”` : 'the library';
+  if (!confirm(n ? `Delete the folder “${folderName(path)}”? Its ${boardsCount(n)} are kept: they go to ${there}.` : `Delete the empty folder “${folderName(path)}”?`)) return;
+  await libAct(async () => {
+    keepFolders(keptFolders().filter((f) => !isWithin(f, path)));
+    for (const b of libBoards) if (isWithin(folderOf(b), path)) await store.setPlace(b.id, { folder: up });
+    if (!lib.fav && isWithin(lib.folder, path) && lib.folder) lib.folder = up;
+  });
+}
+
+function newFolder() {
+  const name = cleanSegment(prompt(`The new folder’s name (in ${lib.fav || !lib.folder ? 'the library' : `“${folderName(lib.folder)}”`}):`) ?? '');
+  if (!name) return;
+  const path = normFolder(lib.fav ? name : `${lib.folder}/${name}`);
+  keepFolders([...keptFolders(), path]);
+  lib = { folder: path, fav: false };
+  try { localStorage.setItem(AT_FOLDER, path); } catch { /* the top, next time */ }
+  fillBoardList();
 }
 
 async function removeBoard(b) {
@@ -502,12 +805,15 @@ async function boardDeleted(e) {
     toast('This board was deleted in another tab.');
     await leaveDeleted(id);
   }
-  if (!$('boardsPanel').hidden) await fillBoardList();
+  if (libOpen()) await fillBoardList();
 }
 
-function toggleBoards(show = $('boardsPanel').hidden) {
-  $('boardsPanel').hidden = !show;
+/** Open or close the library (it covers the board). */
+function toggleBoards(show = !libOpen()) {
+  $('library').hidden = !show;
   $('boardsBtn').setAttribute('aria-expanded', String(show));
+  if (!show) { hideMenu(); return; }
+  try { lib = { folder: normFolder(localStorage.getItem(AT_FOLDER) ?? ''), fav: false }; } catch { /* the top */ }
   // the open board's picture as it is now, then the list
   if (show) { makeThumb().finally(fillBoardList); showStorage(); }
 }
@@ -1562,7 +1868,7 @@ async function readBoardFile(text, keep = false) {
 
 /** Keep a board read from a file as a new board here, and open it. */
 async function addBoard(data, extra = {}) {
-  const m = { ...newMeta(newId(), data.name), ...extra };
+  const m = { ...newMeta(newId(), data.name), ...placeHere(), ...extra };
   m.background = data.background;
   m.surface = data.surface;
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
@@ -2638,6 +2944,7 @@ let copyMark = null;
 const COPY_MARK = /^whiteboard:[a-z0-9]{12}$/;
 
 function onCopy(e, cut = false) {
+  if (libOpen()) return;
   if (typing(document.activeElement) || !editor.selection.size) return;
   e.preventDefault();
   if (cut) editor.cut(); else editor.copy();
@@ -2646,6 +2953,7 @@ function onCopy(e, cut = false) {
 }
 
 function onPaste(e) {
+  if (libOpen()) return;
   if (typing(document.activeElement)) return;
   // a view-only board takes nothing; a slide show has only the writing tools (no lasso)
   if (readOnly() || show) return;
@@ -2825,6 +3133,14 @@ function wireCanvas(canvas) {
 const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 function onKeyDown(e) {
+  // the library covers the board: none of its keys, and Esc closes the menu, then the library
+  if (libOpen()) {
+    if (e.key === 'Escape' && !$('moveDialog').open) {
+      if (!$('libMenu').hidden) { e.preventDefault(); hideMenu(); }
+      else if (!(typing(e.target) && e.target.value)) { e.preventDefault(); toggleBoards(false); } // (a search: the box clears itself)
+    }
+    return;
+  }
   if (typing(e.target)) {
     // Enter in a textarea (a text box) is a line break: Esc or Ctrl+Enter finish it there
     if (e.key === 'Escape' || (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA')) e.target.blur();
@@ -3014,6 +3330,15 @@ export function start() {
   $('pageNo').addEventListener('click', () => editor.showPage(editor.currentPage()));
   $('boardSearch').addEventListener('input', filterBoardList);
   $('boardSearch').addEventListener('keydown', openFirstFound);
+  $('libClose').addEventListener('click', () => toggleBoards(false));
+  $('libSort').addEventListener('change', (e) => {
+    try { localStorage.setItem(SORT, e.target.value); } catch { /* sorted so only now */ }
+    fillBoardList();
+  });
+  $('newFolder').addEventListener('click', newFolder);
+  // the ⋯ menu goes at a click elsewhere, or when the library scrolls
+  addEventListener('pointerdown', (e) => { if (!$('libMenu').hidden && !$('libMenu').contains(e.target)) hideMenu(); }, true);
+  $('library').addEventListener('scroll', hideMenu, { passive: true });
   $('surface').addEventListener('change', (e) => setSurface(e.target.value));
   $('importBtn').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', (e) => {

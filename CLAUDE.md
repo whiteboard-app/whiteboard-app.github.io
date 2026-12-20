@@ -190,10 +190,18 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `drawStroke` (tiles, a moved selection with its own pictures, the stroke being drawn),
   in `itemSVG` (a clipPath, and a chain of clipPaths each clipped by the next) and in
   `boardPDF` (`W n`, then `W* n` per picture, /HlM).
-- The boards panel shows a picture of each board (`Renderer.thumbnail`, fitted by
-  `thumbFit` in boardlist.js) and finds boards by name and text (`findText`, `boardMatches`).
+- The library (ui.js, full screen over the board; `library.js` pure) shows a picture of each
+  board (`Renderer.thumbnail`, fitted by `thumbFit` in boardlist.js) and finds boards, in every
+  folder, by name and text (`findText`, `boardMatches`). A board's folder is a path,
+  `meta.folder` ("School/Maths", cleaned by `normFolder` to what any file system takes), so
+  that folders can be directories elsewhere; empty folders are kept in local storage
+  (`whiteboard:folders`); `meta.fav` stars it. Both are written only by `store.setPlace` (one
+  transaction) and kept by every other save (`metaToPut`'s `library`), like `share` and
+  `github`. Every folder and board is drawn once (`fillBoardList`); going into a folder or
+  searching only hides and shows (`filterBoardList`). Duplicating is `store.copyBoard` (items
+  with fresh version stamps, no tombstones). The library takes no board keys, copy or paste.
   The open board's picture is made a few seconds after its last change, when it is left, and
-  when the panel opens; it is kept in IndexedDB's `thumbs` (with the text it is found by) and
+  when the library opens; it is kept in IndexedDB's `thumbs` (with the text it is found by) and
   deleted with the board. Its text boxes come from `data:` URLs, not the tiles' `blob:` ones,
   so that the canvas can still be read (see below).
 - .png is the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL: from a
