@@ -50,12 +50,19 @@ test('a stroke is cut at the pages’ edges, the pressure there taken between', 
   assert.deepEqual(clipToPages(on, nb), [on]);
 });
 
-test('the view keeps near the pages, and a page fits the window’s width', () => {
-  const nb = nb3();
-  const far = limitView({ x: 50000, y: -50000, zoom: 1 }, nb, 1000, 800);
-  assert.deepEqual([far.x + 500, far.y + 400], [800, 0], 'the middle of the window on the pages’ corner');
-  const near = { x: -100, y: 100, zoom: 2 };
-  assert.equal(limitView(near, nb, 1000, 800), near, 'over the pages: unchanged');
+test('the view keeps on the pages, zoomed out no further than a page as wide as the window', () => {
+  const nb = nb3(); // 800 wide; window 1000 × 800: least zoom (1000 - 32) / 800
+  const least = (1000 - 32) / 800;
+  const out = limitView({ x: 0, y: -5000, zoom: 0.2 }, nb, 1000, 800);
+  assert.equal(out.zoom, least, 'zoomed out no further');
+  assert.ok(Math.abs(out.x + 500 / least - 400) < 1e-9, 'the page in the middle, its sides at the window’s');
+  assert.ok(Math.abs(out.y - (0 - 16 / least)) < 1e-9, 'no higher than the first page’s top');
+  const far = limitView({ x: 50000, y: 50000, zoom: 2 }, nb, 1000, 800);
+  assert.ok(Math.abs(far.x + 1000 / 2 - (800 + 16 / 2)) < 1e-9, 'its right side at the pages’ right (and the margin)');
+  const bottom = 3 * 1000 + 2 * NOTEBOOK_GAP;
+  assert.ok(Math.abs(far.y + 800 / 2 - (bottom + 8)) < 1e-9, 'its bottom at the last page’s bottom');
+  const near = { x: 100, y: 100, zoom: 2 };
+  assert.equal(limitView(near, nb, 1000, 800), near, 'on the pages: unchanged');
   const f = fitPage(nb, 1, 1000, 800);
   assert.equal(f.zoom, (1000 - 32) / 800);
   assert.ok(Math.abs(f.x + 500 / f.zoom - 400) < 1e-9, 'the page in the middle');

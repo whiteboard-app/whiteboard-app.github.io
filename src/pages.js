@@ -133,14 +133,25 @@ function clipSegment(ax, ay, bx, by, x0, y0, x1, y1) {
 }
 
 /**
- * The camera, moved so that the middle of the window stays over the pages: the view does not
- * wander off them. `vw` × `vh`: the window, in screen pixels.
+ * The camera, kept on the pages: zoomed out no further than a page as wide as the window
+ * (`fitPage`'s zoom, about the window's middle), and moved so that the window shows nothing
+ * past the pages' sides, nor above the first or below the last (beyond `FIT_MARGIN`); if the
+ * pages are narrower or shorter than the window, they are in its middle that way. `vw` × `vh`:
+ * the window, in screen pixels.
  */
 export function limitView(c, nb, vw, vh) {
   const [x0, y0, x1, y1] = columnBox(nb);
+  const zoom = Math.max(c.zoom, leastZoom(nb, vw));
   const cx = c.x + vw / 2 / c.zoom, cy = c.y + vh / 2 / c.zoom;
-  const nx = Math.max(x0, Math.min(x1, cx)), ny = Math.max(y0, Math.min(y1, cy));
-  return nx === cx && ny === cy ? c : { x: nx - vw / 2 / c.zoom, y: ny - vh / 2 / c.zoom, zoom: c.zoom };
+  const m = FIT_MARGIN / zoom;
+  const within = (v, lo, hi, half) => (hi - lo + 2 * m <= 2 * half ? (lo + hi) / 2 : Math.max(lo - m + half, Math.min(hi + m - half, v)));
+  const nx = within(cx, x0, x1, vw / 2 / zoom), ny = within(cy, y0, y1, vh / 2 / zoom);
+  return nx === cx && ny === cy && zoom === c.zoom ? c : { x: nx - vw / 2 / zoom, y: ny - vh / 2 / zoom, zoom };
+}
+
+/** The least zoom on pages: a page as wide as a window `vw` pixels wide, but for the margins. */
+export function leastZoom(nb, vw) {
+  return Math.max(0.05, (vw - 2 * FIT_MARGIN) / nb.w);
 }
 
 /**
@@ -149,7 +160,7 @@ export function limitView(c, nb, vw, vh) {
  */
 export function fitPage(nb, k, vw, vh, { top = true, cy = 0, most = 4 } = {}) {
   const [x0, y0, x1, y1] = pageRect(nb, k);
-  const zoom = Math.min(most, Math.max(0.05, (vw - 2 * FIT_MARGIN) / (x1 - x0)));
+  const zoom = Math.min(most, leastZoom(nb, vw));
   const x = (x0 + x1) / 2 - vw / 2 / zoom;
   if (top) return { x, y: y0 - FIT_MARGIN / zoom, zoom };
   const mid = Math.max(y0, Math.min(y1, cy));

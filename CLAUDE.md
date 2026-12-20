@@ -168,8 +168,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `transformItem` leaves it as it is. Of two (two peers made pages at once), the smallest id
   (`Board.pages()`, `notebookOf`). On pages: a finished stroke is cut to them (`clipToPages`),
   the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
-  the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (the
-  window's middle over the pages), and *fit* is `fitPage`. render.js paints the desk
+  the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (zoomed out
+  no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`. render.js paints the desk
   (`LOOK.desk`), the sheets in sight with the paper's pattern clipped to them, the tiles,
   then a veil of the desk's colour off the pages (`OFF_PAGE_VEIL`: what is there shows
   faded) and the sheets' edges. The .svg draws the sheets on the desk; `pdfPages` gives the
