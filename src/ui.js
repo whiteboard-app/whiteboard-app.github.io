@@ -3123,6 +3123,7 @@ function updatePages() {
   const nb = editor.board.pages();
   const ro = readOnly();
   $('pageBar').hidden = !nb;
+  $('pagePaneBtn').hidden = !nb;
   syncPagePane();
   if (!nb) return;
   const k = editor.currentPage();
