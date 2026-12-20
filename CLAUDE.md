@@ -173,7 +173,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   page (`Renderer.thumbnail` of its `pageRect`), drawn for those in sight (an
   IntersectionObserver) when the pages a change touched (`pagesOf`) go stale; while it shows,
   `Editor.setInset` keeps the pages clear of it: `limitView` and `fitPage` see the room right
-  of it as the window (`intoArea` / `outOfArea`, `pageCamera`). render.js paints the desk
+  of it as the window (`intoArea` / `outOfArea`, `pageCamera`). Pages are added and deleted
+  only there: a ＋ before each picture and after the last (`Editor.addPage(at)`), a ✕ on each
+  (`Editor.deletePage(k)`; none on a lone page). The page in view (`currentPage`) is the one
+  most of which shows (`pageInView`). render.js paints the desk
   (`LOOK.desk`), the sheets in sight with the paper's pattern clipped to them, the tiles,
   then a veil of the desk's colour off the pages (`OFF_PAGE_VEIL`: what is there shows
   faded) and the sheets' edges. The .svg draws the sheets on the desk; `pdfPages` gives the
