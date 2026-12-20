@@ -36,6 +36,7 @@
       <option value="created">last made</option>
       <option value="name">by name</option>
     </select>
+    <button id="libCloud" type="button" class="cloud" aria-haspopup="menu">☁ keep on GitHub…</button>
     <button id="libClose" type="button" class="icon" title="back to the board (Esc)" aria-label="back to the board">✕</button>
   </header>
   <div class="row libactions">
@@ -60,6 +61,15 @@
 </section>
 
 <div id="libMenu" class="float libmenu" role="menu" hidden></div>
+
+<dialog id="libRepoDialog" class="dialog" aria-label="the library's repository">
+  <p>Keep the whole library in a GitHub repository: every board a file, <code>folder/name.svg</code>, synced both ways. This browser keeps a copy, and works offline.</p>
+  <p class="note">Best a repository of its own (make an empty one on GitHub first); boards already in it come here too.</p>
+  <label class="field">repository <select id="libRepoSel" aria-label="the repository"></select></label>
+  <label class="field">branch <input id="libRepoBranch" type="text" spellcheck="false"></label>
+  <p id="libRepoInstallNote" class="note" hidden>Not listed? <a id="libRepoInstall" target="_blank" rel="noopener noreferrer">Let the app see more repositories.</a></p>
+  <div class="row"><button id="libRepoCancel" type="button">cancel</button><button id="libRepoUse" type="button" class="primary">keep the library there</button></div>
+</dialog>
 
 <dialog id="moveDialog" class="dialog" aria-label="move to a folder">
   <p id="moveWhat"></p>

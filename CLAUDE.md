@@ -296,6 +296,21 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   sha, read like any untrusted file. Restoring one is `restoreTo` (merge.js) of its items, read
   with `keep`, as one `commit`; the link (`sha`, `base`) stays, so the board shows as changed
   and the usual commit writes it.
+- The library can be kept in a repository (`libsync.js`, pure; `syncLibrary` in ui.js): each
+  board is linked to `<folder>/<name>.svg` there like any board above (so its history, commit
+  and pull work as they did). A sync reads the branch's tree (`head`, `files`), takes in what
+  changed there (`planPull`: merged by `mergeIn` for the open board, `mergeStored` for the
+  others, with fresh version stamps; new files become boards, the same blob at another path is
+  a move, a file gone deletes its board unless the board changed here), then writes what
+  changed here (`planPush`: changed, new, moved or renamed boards, `boardPath`; the files of
+  boards deleted here, `whiteboard:libraryGone`, unless changed there since) as one commit of
+  the Git data API (`putBlob`, `commitFiles`: a tree over the head, a commit, the ref moved
+  without force; refused if the branch moved on, then the sync starts again). Favourites and
+  empty folders are `LIBRARY_FILE`, merged as sets against the last synced (`mergeSets`,
+  `whiteboard:libraryBase`). One sync at a time, one tab at a time (Web Locks); the per-board
+  GitHub actions wait for it (`ghTask`). A board changed since its last sync is found by
+  `updated` past the link's `at`, then by its fingerprint. Boards from the repository get
+  their file as their picture until opened.
 
 ## Hosting
 
