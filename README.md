@@ -139,10 +139,15 @@ no installation, no account; your boards stay in your browser.
   Highlighter lightens the blackboard, but over a picture (a PDF's page) it marks as on
   paper, keeping the text under it dark.
   The toolbar and panels follow: light on a whiteboard, dark on a blackboard.
-- **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
-  clicking its name. The list shows a small picture of each board (made a few seconds after
-  you stop drawing, and when you leave it), and *find a board…* narrows it down to the boards
-  whose name, or whose text boxes, have every word you type in them (`Enter` opens the
+- **Library** (☰): every board is kept in this browser and saved as you draw; rename one by
+  clicking its name. The library covers the window (`Esc` goes back to the board): a picture
+  of each board (made a few seconds after you stop drawing, and when you leave it), in
+  folders (＋ *folder*; folders in folders), sorted by when they changed, were made, or by
+  name. A new board, or one opened from a file, goes into the folder shown. The ☆ on a board
+  makes it a favourite (*Favourites* shows them together), and its ⋯ menu opens, renames,
+  duplicates, moves (to another folder) or deletes it; a folder's renames, moves or deletes it
+  (its boards are kept: they go up a folder). *find a board…* looks in every folder for the
+  boards whose name, or whose text boxes, have every word you type in them (`Enter` opens the
   first). A board deleted there is left by the other tabs that have it open. *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
   shows in any browser and on GitHub — with the board itself (pictures included) kept inside
   it, so that *open file…* can read it back. *.png* is a picture of it at twice its size.

@@ -28,6 +28,7 @@ const VERSION = 3; // 3: `thumbs` added
  *   `share`: the board is shared: its keys (key: in the link; pwKey: derived from the password)
  *   `shared`: it was shared, and is no longer here: it still remembers its deletions (ui.js)
  *   `github`: the board is a file on GitHub (ui.js, merge.js)
+ *   `folder`, `fav`: where it is in the library, and whether it is a favourite (library.js)
  */
 
 let dbPromise = null;
@@ -99,25 +100,27 @@ export async function loadItems(id) {
 }
 
 /**
- * The record to put for a board (`meta`) over the one stored. Its `share` and its `github` are
- * kept as stored unless `own` names them: another tab may have shared the board (or stopped),
+ * The record to put for a board (`meta`) over the one stored. Its `share`, its `github` and its
+ * place in the library (`folder`, `fav`: own.library) are kept as stored unless `own` names
+ * them: another tab may have shared the board (or stopped),
  * or linked it to a file on GitHub, committed it (a new sha and base) or unlinked it, since this
  * one read it, and an old copy must not undo that. With no record stored, `meta` is put as it is
  * when the save makes the board (`own.create`); otherwise nothing is put (null): the board was
  * deleted, in another tab say, and a tab that still has it open must not bring it back.
  * Pure.
  * @param {BoardMeta | undefined} stored  @param {BoardMeta} meta
- * @param {{share?: boolean, github?: boolean, create?: boolean}} [own]  the fields `meta` decides
+ * @param {{share?: boolean, github?: boolean, library?: boolean, create?: boolean}} [own]  the fields `meta` decides
  * @returns {BoardMeta | null}
  */
 export function metaToPut(stored, meta, own = {}) {
   if (!stored) return own.create ? meta : null;
-  const { share, github, ...rest } = meta;
+  const { share, github, folder, fav, ...rest } = meta;
   const s = own.share ? share : stored.share;
   const g = own.github ? github : stored.github;
+  const lib = own.library ? { folder, fav } : { folder: stored.folder, fav: stored.fav };
   // (and once shared, it was: another tab may have stopped sharing it meanwhile)
   if (stored.shared) rest.shared = true;
-  return { ...rest, ...(s ? { share: s } : {}), ...(g ? { github: g } : {}) };
+  return { ...rest, ...(s ? { share: s } : {}), ...(g ? { github: g } : {}), ...(lib.folder ? { folder: lib.folder } : {}), ...(lib.fav ? { fav: true } : {}) };
 }
 
 /** Put a board's record (see metaToPut), then run `then` if it was put. */
@@ -166,6 +169,45 @@ export async function saveChange(meta, removedIds, records, own = {}) {
       };
     }
   });
+  return done(tx);
+}
+
+/**
+ * Put a board somewhere else in the library, or star it: `place` sets `folder` ('' : the top)
+ * and/or `fav`, over the record stored (read and written in one transaction, so nothing of a
+ * change made meanwhile is lost). When it changed is left as it is.
+ * @param {string} id  @param {{folder?: string, fav?: boolean}} place
+ */
+export async function setPlace(id, place) {
+  const tx = (await db()).transaction('boards', 'readwrite');
+  const boards = tx.objectStore('boards');
+  const req = boards.get(id);
+  req.onsuccess = () => {
+    if (!req.result) return;
+    const m = { ...req.result, ...place };
+    if (!m.folder) delete m.folder;
+    if (!m.fav) delete m.fav;
+    boards.put(m);
+  };
+  return done(tx);
+}
+
+/**
+ * A copy of board `from`, as board `meta` (a new id): its items as they are, but new to
+ * sharing (version stamps from zero, no deletions remembered), and its picture.
+ * @param {string} from  @param {BoardMeta} meta
+ */
+export async function copyBoard(from, meta) {
+  const tx = (await db()).transaction(['boards', 'items', 'thumbs'], 'readwrite');
+  tx.objectStore('boards').put(meta);
+  const items = tx.objectStore('items');
+  const req = items.getAll(itemsOf(from));
+  req.onsuccess = () => {
+    for (const { b, v, ...r } of req.result) if (!r.del) items.put({ ...r, v: [0, ''], b: meta.id });
+  };
+  const thumbs = tx.objectStore('thumbs');
+  const t = thumbs.get(from);
+  t.onsuccess = () => { if (t.result) thumbs.put({ ...t.result, id: meta.id }); };
   return done(tx);
 }
 
