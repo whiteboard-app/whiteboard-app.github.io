@@ -161,8 +161,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `makePages`; read by `readItem` within `MAX_PAGES`): n pages of w × h one under another,
   `NOTEBOOK_GAP` apart. Being an item, adding, deleting and moving pages (`addPage`,
   `deletePage`, `movePage`: the page and what is on it, by the middle of each item's box,
-  `itemPage`) and their format (`Editor.setPageFormat`: portrait or landscape) are
-  one commit each with what they move: undone, shared, merged and kept in files like any
+  `itemPage`) are one commit each with what they move: undone, shared, merged and kept in files like any
   change. It is not in the index (`Board.#put`: nothing finds it by place, so no lasso,
   eraser or click), not drawn (`drawOrder`), not in `bounds`, `beyond` or `selectAll`;
   `transformItem` leaves it as it is. Of two (two peers made pages at once), the smallest id
