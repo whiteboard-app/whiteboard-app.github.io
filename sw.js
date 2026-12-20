@@ -5,7 +5,7 @@
 // network fails. Boards live in IndexedDB, not here. pdf.js (vendor/pdfjs, 4.7 MB) is not in
 // SHELL: it is kept, like any file of the app's fetched here, once a PDF has been imported.
 
-const CACHE = 'whiteboard-v14';
+const CACHE = 'whiteboard-v15';
 const SHELL = [
   './',
   'slides.html',
@@ -48,6 +48,7 @@ const SHELL = [
   'src/pdfin.js',
   'src/slidesview.js',
   'src/library.js',
+  'src/libsync.js',
   'src/pages.js',
   'icons/icon.svg',
   'icons/icon-192.png',

@@ -22,7 +22,8 @@ import { pixelSize } from './geometry.js';
 import { hsvToHex, hexToHsv, normalHex, wheelAt, wheelPoint, remember } from './colorwheel.js';
 import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
-import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
+import { GitHub, isConflict, isSafePath, isSafeRef, isOwner, isRepoName } from './github.js';
+import { LIBRARY_FILE, inLibrary, folderOfPath, planPull, planPush, mergeSets, readLibraryFile, libraryFile } from './libsync.js';
 import { merge3, fingerprint, restoreTo } from './merge.js';
 import { SURFACES, inkOn, lookOf } from './surface.js';
 import { versionLabel, newerBuild, UPDATE_EVERY_MS, UPDATE_GAP_MS } from './version.js';
@@ -173,7 +174,7 @@ async function flush() {
   dirty.clear();
   m.updated = Date.now();
   m.camera = { ...editor.camera };
-  try { await store.saveChange({ ...m }, removed, records); } catch (err) {
+  try { await store.saveChange({ ...m }, removed, records); scheduleLibSync(LIB_AFTER_SAVE_MS); } catch (err) {
     saveFailed(err);
     // not saved: the next save tries again, unless newer changes (or another board) came meanwhile
     if (meta === m) for (const [id, it] of batch) if (!dirty.has(id)) dirty.set(id, it);
@@ -262,6 +263,7 @@ function setSurface(s) {
   scheduleThumb(1000);
   store.putBoard({ ...meta }).catch(saveFailed);
   if (meta.github) updateGitHub();
+  scheduleLibSync(LIB_AFTER_SAVE_MS);
 }
 
 /** Open board `id`, making it if this browser has no such board. */
@@ -612,6 +614,7 @@ function openFirstFound(e) {
 async function libAct(fn) {
   try { await fn(); } catch (err) { console.error(err); toast(`The library was not changed: ${err?.message ?? err}`, 8000); }
   await fillBoardList();
+  scheduleLibSync(3000);
 }
 
 // the ⋯ menu
@@ -770,14 +773,29 @@ function newFolder() {
 
 async function removeBoard(b) {
   if (!confirm(`Delete the board “${b.name}”? This cannot be undone.`)) return;
+  await dropBoard(b);
+  await fillBoardList();
+}
+
+/**
+ * Delete board `b` here. Its file in the library's repository goes at the next sync, unless
+ * it went there already (`there`).
+ */
+async function dropBoard(b, { there = false } = {}) {
   const open = b.id === meta?.id;
   if (open) forget();
   await store.deleteBoard(b.id);
   // the other tabs that have it open leave it (the store would not save it again anyway)
   try { localStorage.setItem(DELETED, JSON.stringify([b.id, Date.now()])); } catch { /* they keep showing it */ }
   scheduleSweep(5000); // its pictures, if no other board uses them
-  if (open) await leaveDeleted(b.id);
-  await fillBoardList();
+  if (!there && inLibrary(b.github, libRepo) && b.github.sha) {
+    setLibGone([...libGone().filter((d) => d.path !== b.github.path), { path: b.github.path, sha: b.github.sha }]);
+    scheduleLibSync(3000);
+  }
+  if (open) {
+    if (there) toast(`“${b.name}” was deleted on GitHub (in the library’s repository).`, 8000);
+    await leaveDeleted(b.id);
+  }
 }
 
 /** Stop saving the open board: it is being deleted. */
@@ -815,7 +833,10 @@ function toggleBoards(show = !libOpen()) {
   if (!show) { hideMenu(); return; }
   try { lib = { folder: normFolder(localStorage.getItem(AT_FOLDER) ?? ''), fav: false }; } catch { /* the top */ }
   // the open board's picture as it is now, then the list
-  if (show) { makeThumb().finally(fillBoardList); showStorage(); }
+  makeThumb().finally(fillBoardList);
+  showStorage();
+  showLibSync();
+  libSyncSoon();
 }
 
 /** How much this site keeps in this browser (boards, pictures, the app itself), if it can say. */
@@ -870,6 +891,7 @@ function rename() {
   store.putBoard({ ...meta }).catch(saveFailed);
   session?.renamed();
   if (meta.github) updateGitHub();
+  scheduleLibSync(LIB_AFTER_SAVE_MS);
 }
 
 // ---- sharing ------------------------------------------------------------------
@@ -2059,6 +2081,7 @@ function ghStill() {
 /** Do one GitHub thing at a time, on one board, and say what went wrong. */
 async function ghTask(fn) {
   if (ghBusy || !gh || !meta) return;
+  if (libSyncing) { toast('The library is being synced with GitHub: try again in a moment.'); return; }
   ghBusy = true;
   ghOn = meta;
   $('ghPanel').classList.add('busy');
@@ -2110,10 +2133,10 @@ async function linkChanged(e) {
 }
 
 /** Take in the file as it is on GitHub now (`remote`), merged with the board here (merge.js). */
-async function mergeIn(g, remote) {
+async function mergeIn(g, remote, still = ghStill) {
   let data;
   try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${g.path} on GitHub is not a board: ${e.message}`); }
-  ghStill();
+  still();
   const m = merge3(g.base, editor.board.all(), data.items);
   // a view link cannot change the board: the file would be marked as taken in when it is not
   if ((m.remove.length || m.add.length) && editor.board.readOnly) throw viewOnly();
@@ -2289,6 +2312,373 @@ function openFromGitHub(repo, path) {
     toggleGitHub(false);
     await addBoard(data, { github: g });
   });
+}
+
+// ---- the library on GitHub -------------------------------------------------------
+//
+// The whole library kept in a repository (libsync.js says how): every board a file,
+// `<folder>/<name>.svg`, linked like any board saved to GitHub; favourites and empty folders
+// in LIBRARY_FILE. A sync reads the branch's tree, takes in what changed there, and writes
+// what changed here as one commit. It runs when the page starts or comes back into sight,
+// every LIB_EVERY_MS while in sight, a few seconds after the board was saved, and after
+// changes to the library; one tab at a time (a Web Lock), one sync at a time.
+
+const LIB_REPO = 'whiteboard:libraryRepo', LIB_GONE = 'whiteboard:libraryGone', LIB_BASE = 'whiteboard:libraryBase', LIB_NOT = 'whiteboard:libraryNotBoards';
+const LIB_EVERY_MS = 2 * 60_000, LIB_GAP_MS = 20_000, LIB_AFTER_SAVE_MS = 8000;
+const libKey = (l) => (l ? `${l.owner}/${l.repo}#${l.branch}` : '');
+
+function readJSON(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) ?? 'null'); return v ?? fallback; } catch { return fallback; }
+}
+function writeJSON(key, v) {
+  try { if (v === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(v)); } catch { /* kept only for now */ }
+}
+
+/** the repository the library is kept in: {owner, repo, branch}, or null */
+let libRepo = (() => {
+  const l = readJSON(LIB_REPO, null);
+  return l && isOwner(l.owner) && isRepoName(l.repo) && isSafeRef(l.branch) ? { owner: l.owner, repo: l.repo, branch: l.branch } : null;
+})();
+let libSyncing = false, libAgain = false, libTimer = 0, libLast = 0, libDone = 0, libError = '';
+
+/** the files of boards deleted here, still to be deleted there: [{path, sha}] */
+const libGone = () => (readJSON(LIB_GONE, { key: '' }).key === libKey(libRepo) ? readJSON(LIB_GONE, {}).files ?? [] : []);
+const setLibGone = (files) => writeJSON(LIB_GONE, { key: libKey(libRepo), files });
+/** the library file as last synced: its blob, favourites and folders */
+const libBase = () => { const b = readJSON(LIB_BASE, {}); return b.key === libKey(libRepo) ? b : { sha: null, favourites: [], folders: [] }; };
+/** files found not to be boards (path@sha), so as not to read them at every sync */
+const libNot = () => new Set(readJSON(LIB_NOT, []));
+
+/** Sync soon: in `ms`, unless one is due sooner. */
+function scheduleLibSync(ms = 0) {
+  if (!libRepo) return;
+  const at = Date.now() + ms;
+  if (libTimer && libTimer.at <= at) return;
+  clearTimeout(libTimer?.id);
+  libTimer = { at, id: setTimeout(() => { libTimer = 0; libSync(); }, ms) };
+}
+
+/** Sync when the page comes into sight or online, unless it did just now. */
+function libSyncSoon() {
+  if (libRepo && Date.now() - libLast > LIB_GAP_MS) scheduleLibSync(500);
+}
+
+/** A sync, unless one is running (then another once it is done). */
+async function libSync() {
+  if (!libRepo || !gh || navigator.onLine === false) { showLibSync(); return; }
+  if (libSyncing || ghBusy) { libAgain = true; return; }
+  libSyncing = true;
+  libLast = Date.now();
+  showLibSync();
+  const lib = libRepo;
+  try {
+    const run = () => syncLibrary(lib);
+    await (navigator.locks ? navigator.locks.request(`whiteboard-library:${libKey(lib)}`, run) : run());
+    libError = '';
+    libDone = Date.now();
+  } catch (e) {
+    console.error(e);
+    libError = e?.message ?? String(e);
+  } finally {
+    libSyncing = false;
+    showLibSync();
+    if (libAgain) { libAgain = false; scheduleLibSync(1000); }
+  }
+}
+
+/** Throw if the library was moved elsewhere (or stopped) meanwhile. */
+function libStill(lib) {
+  if (libKey(libRepo) !== libKey(lib)) throw new Error('The library’s repository changed meanwhile: the sync stopped.');
+}
+
+/** A board's items: the open board's as they are now, another's as stored. */
+async function boardItemsOf(id) {
+  if (meta?.id === id) return editor.board.all();
+  const out = [];
+  for (const r of await store.loadItems(id)) if (!r.del) { try { out.push(makeItem(r)); } catch { /* a record this version cannot read */ } }
+  return out;
+}
+
+const lookFor = (b) => (meta?.id === b.id ? boardLook() : { name: b.name, background: BACKGROUNDS.includes(b.background) ? b.background : 'dots', surface: SURFACES.includes(b.surface) ? b.surface : 'paper' });
+
+/** Whether a stored board changed since it was last written to its file, or taken from it. */
+async function changedSince(b) {
+  const g = b.github;
+  if (!g) return true;
+  if (meta?.id === b.id) return changedSinceSync(g);
+  const look = lookFor(b);
+  if (look.name !== g.name || look.background !== g.background || look.surface !== (g.surface ?? 'paper')) return true;
+  if ((b.updated ?? 0) <= (g.at ?? 0)) return false;
+  const fp = fingerprint(await boardItemsOf(b.id));
+  const base = g.base ?? {};
+  const keys = Object.keys(fp);
+  return keys.length !== Object.keys(base).length || keys.some((k) => fp[k] !== base[k]);
+}
+
+/** The boards of this browser that the library keeps: not those only viewed (a view link). */
+const libBoardsOf = (boards) => boards.filter((b) => !(b.share && !b.share.d));
+
+/** Put a board's new link to its file (and its folder, if `folder` is given). */
+async function setLink(id, g, folder) {
+  if (meta?.id === id) await saveLink(meta, g);
+  else {
+    const stored = await store.getBoard(id);
+    if (!stored) return;
+    await store.putBoard({ ...stored, github: g }, { github: true });
+    linkSaved(id);
+  }
+  if (folder !== undefined) await store.setPlace(id, { folder });
+}
+
+/** Take a file in, merged with stored board `b` (not the open one): as mergeIn does for that. */
+async function mergeStored(b, g, text) {
+  const data = await readBoardFile(text, true);
+  const rows = await store.loadItems(b.id);
+  const local = [];
+  for (const r of rows) if (!r.del) { try { local.push(makeItem(r)); } catch { /* left as it is */ } }
+  const m = merge3(g.base, local, data.items);
+  const look = lookFor(b);
+  const next = { ...b, updated: Date.now() };
+  if (data.name !== g.name && look.name === g.name) next.name = data.name;
+  if (data.background !== g.background && look.background === g.background) next.background = data.background;
+  if (data.surface !== (g.surface ?? 'paper') && look.surface === (g.surface ?? 'paper')) next.surface = data.surface;
+  // version stamps past every one the board has seen, so that the change wins when it is shared
+  const r = new Replica(PEER);
+  for (const row of rows) r.see(row.v);
+  r.see(b.nameV);
+  if (next.name !== b.name) next.nameV = r.tick();
+  const added = new Set(m.add.map((it) => it.id));
+  const records = m.add.map((it) => ({ ...plain(it), v: r.tick() }));
+  const removed = [];
+  for (const id of m.remove) {
+    if (added.has(id)) continue;
+    if (b.share || b.shared) records.push({ id, del: true, v: r.tick() });
+    else removed.push(id);
+  }
+  await store.saveChange(next, removed, records);
+  return { data, conflicts: m.conflicts };
+}
+
+/** The board's file, as text. */
+async function fileOf(b, items) {
+  const open = meta?.id === b.id;
+  return toSVG(items, lookFor(b), await assetURLs(items), open ? macros : collectMacros(items));
+}
+
+/** One sync of library `lib` (see libsync.js). */
+async function syncLibrary(lib) {
+  for (let attempt = 0; ; attempt++) {
+    await flush();
+    let head = await gh.head(lib.owner, lib.repo, lib.branch);
+    libStill(lib);
+    if (!head) {
+      // an empty repository: its first commit, the library file (the Git data API needs one)
+      await gh.putFile(lib.owner, lib.repo, LIBRARY_FILE, { text: libraryFile({}), message: 'Start a whiteboard library', branch: lib.branch });
+      head = await gh.head(lib.owner, lib.repo, lib.branch);
+      if (!head) throw new Error('GitHub did not make the first commit.');
+    }
+    const files = await gh.files(lib.owner, lib.repo, head.tree);
+    libStill(lib);
+    const notBoards = libNot();
+    const boardFiles = files.filter((f) => !notBoards.has(`${f.path}@${f.sha}`));
+    let note = '';
+    let conflicts = 0;
+
+    // 1. take in what changed there
+    let boards = libBoardsOf(await store.listBoards());
+    const sb = [];
+    for (const b of boards) sb.push({ id: b.id, name: b.name, folder: folderOf(b), github: b.github, changed: inLibrary(b.github, lib) ? await changedSince(b) : true });
+    const pull = planPull({ files: boardFiles, boards: sb, lib, gone: libGone() });
+    const byId = new Map(boards.map((b) => [b.id, b]));
+    for (const mv of pull.moved) {
+      const b = byId.get(mv.id);
+      await setLink(mv.id, { ...b.github, path: mv.path }, folderOfPath(mv.path));
+    }
+    for (const t of pull.take) {
+      const b = byId.get(t.id);
+      const g = { ...b.github, path: t.path };
+      const text = await gh.blob(lib.owner, lib.repo, t.sha);
+      libStill(lib);
+      if (meta?.id === t.id) {
+        if (readOnly()) continue;
+        const m = await mergeIn(g, { text, sha: t.sha }, () => libStill(lib));
+        conflicts += m.conflicts;
+        g.at = Date.now();
+        await saveLink(meta, g);
+      } else {
+        let r;
+        try { r = await mergeStored(b, g, text); } catch (e) { console.warn(`${t.path} not taken in:`, e); continue; }
+        conflicts += r.conflicts;
+        const d = r.data;
+        await setLink(t.id, { ...g, sha: t.sha, base: fingerprint(d.items), name: d.name, background: d.background, surface: d.surface, at: Date.now() });
+        await store.putThumb({ id: t.id, blob: new Blob([text], { type: 'image/svg+xml' }), find: findText(d.items), at: Date.now() }).catch(() => {});
+      }
+    }
+    for (const id of pull.again) await setLink(id, { ...byId.get(id).github, sha: null });
+    for (const id of pull.drop) await dropBoard(byId.get(id), { there: true });
+    for (const f of pull.fresh) {
+      const text = await gh.blob(lib.owner, lib.repo, f.sha);
+      libStill(lib);
+      let data;
+      try { data = await readBoardFile(text, true); } catch {
+        notBoards.add(`${f.path}@${f.sha}`);
+        writeJSON(LIB_NOT, [...notBoards].slice(-500));
+        continue;
+      }
+      const now = Date.now();
+      const m = { ...newMeta(newId(), data.name), background: data.background, surface: data.surface, created: now, updated: now };
+      const folder = folderOfPath(f.path);
+      if (folder) m.folder = folder;
+      const box = data.items.reduce((acc, it) => (acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox]), null);
+      if (box) m.camera = fit(box, innerWidth, innerHeight);
+      m.github = { ...lib, path: f.path, sha: f.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface, at: now };
+      await store.saveChange(m, [], data.items.map(plain), { github: true, create: true, library: true });
+      await store.putThumb({ id: m.id, blob: new Blob([text], { type: 'image/svg+xml' }), find: findText(data.items), at: now }).catch(() => {});
+    }
+    setLibGone(pull.gone);
+
+    // the favourites and empty folders there, merged with those here
+    const base = libBase();
+    const libFile = files.find((f) => f.path === LIBRARY_FILE);
+    let there = { favourites: base.favourites ?? [], folders: base.folders ?? [] };
+    if (libFile && libFile.sha !== base.sha) there = readLibraryFile(await gh.blob(lib.owner, lib.repo, libFile.sha));
+    libStill(lib);
+    boards = libBoardsOf(await store.listBoards());
+    const favHere = boards.filter((b) => b.fav && inLibrary(b.github, lib)).map((b) => b.github.path);
+    const favs = new Set(mergeSets(base.favourites ?? [], favHere, there.favourites));
+    for (const b of boards) {
+      if (!inLibrary(b.github, lib)) continue;
+      const fav = favs.has(b.github.path);
+      if (fav !== !!b.fav) await store.setPlace(b.id, { fav });
+    }
+    keepFolders(mergeSets(base.folders ?? [], keptFolders(), there.folders));
+
+    // 2. write what changed here, as one commit
+    boards = libBoardsOf(await store.listBoards());
+    const sp = [];
+    for (const b of boards) {
+      // an empty board never written (the one a first visit makes): not until it has something
+      if (!b.github && b.name === UNTITLED && !(await boardItemsOf(b.id)).length) continue;
+      sp.push({ id: b.id, name: b.name, folder: folderOf(b), github: b.github, changed: inLibrary(b.github, lib) ? await changedSince(b) : true });
+    }
+    const push = planPush({ files, boards: sp, lib, gone: libGone() });
+    const changes = [], written = [], names = [];
+    let skipped = 0;
+    const byId2 = new Map(boards.map((b) => [b.id, b]));
+    for (const w of push.write) {
+      const b = byId2.get(w.id);
+      if (meta?.id === b.id && readOnly()) continue;
+      const at = Date.now();
+      const items = await boardItemsOf(b.id);
+      if ((await missingAssets(items)).length) { skipped++; continue; }
+      const look = lookFor(b);
+      const text = await fileOf(b, items);
+      const sha = await gh.putBlob(lib.owner, lib.repo, text);
+      libStill(lib);
+      changes.push({ path: w.path, sha });
+      if (w.from) changes.push({ path: w.from, sha: null });
+      written.push({ id: b.id, path: w.path, sha, base: fingerprint(fromSVG(text, { keep: true }).items), look, at });
+      names.push(look.name);
+    }
+    for (const p of push.remove) changes.push({ path: p, sha: null });
+    // the library file, with the favourites at their paths as they are now
+    const pathOf = new Map(written.map((w) => [w.id, w.path]));
+    const favNow = boards.filter((b) => b.fav).map((b) => pathOf.get(b.id) ?? (inLibrary(b.github, lib) ? b.github.path : null)).filter(Boolean);
+    const libText = libraryFile({ favourites: favNow, folders: keptFolders() });
+    const libNow = readLibraryFile(libText);
+    const same = !!libFile && JSON.stringify(there) === JSON.stringify(libNow);
+    let libSha = libFile?.sha ?? null;
+    if (!same) { libSha = await gh.putBlob(lib.owner, lib.repo, libText); changes.push({ path: LIBRARY_FILE, sha: libSha }); }
+    if (changes.length) {
+      const what = [...names.slice(0, 3), ...(names.length > 3 ? [`${names.length - 3} more`] : [])].join(', ');
+      const message = names.length ? `Update ${what}` : push.remove.length ? `Delete ${push.remove.length} board(s)` : 'Update the library';
+      try {
+        await gh.commitFiles(lib.owner, lib.repo, lib.branch, { parent: head.commit, base: head.tree, changes, message });
+      } catch (e) {
+        if (isConflict(e) && attempt < 2) continue; // committed there just now: once more, from the start
+        throw e;
+      }
+      libStill(lib);
+      for (const w of written) await setLink(w.id, { ...lib, path: w.path, sha: w.sha, base: w.base, ...w.look, at: w.at });
+      setLibGone(libGone().filter((d) => !push.remove.includes(d.path)));
+    }
+    writeJSON(LIB_BASE, { key: libKey(lib), sha: libSha, ...libNow });
+    if (conflicts) note = ` ${conflicts} item(s) changed both here and on GitHub were kept as they are here.`;
+    if (skipped) note += ` ${skipped} board(s) wait for pictures that have not reached this browser yet.`;
+    if (note) toast(`Library synced with GitHub.${note}`, 8000);
+    if (meta?.github) updateGitHub();
+    if (libOpen()) await fillBoardList();
+    return;
+  }
+}
+
+/** The library's GitHub button: where it is kept, and how the last sync went. */
+function showLibSync() {
+  const b = $('libCloud');
+  if (!b) return;
+  let text, title;
+  if (!libRepo) { text = 'keep on GitHub…'; title = 'keep the whole library in a GitHub repository, synced'; }
+  else if (!gh) { text = 'GitHub: sign in'; title = `the library is kept in ${libRepo.owner}/${libRepo.repo}: sign in to sync`; }
+  else if (libSyncing) { text = 'syncing…'; title = `syncing with ${libRepo.owner}/${libRepo.repo}`; }
+  else if (libError) { text = 'not synced'; title = `${libRepo.owner}/${libRepo.repo}: ${libError}`; }
+  else if (navigator.onLine === false) { text = 'offline'; title = 'synced again once online'; }
+  else { text = libDone ? `synced ${new Date(libDone).toLocaleTimeString(undefined, { timeStyle: 'short' })}` : 'GitHub'; title = `kept in ${libRepo.owner}/${libRepo.repo} (${libRepo.branch})`; }
+  b.textContent = `☁ ${text}`;
+  b.title = title;
+  b.classList.toggle('bad', !!libRepo && !!libError);
+}
+
+/** The library's GitHub button: set it up, sign in, or the menu (sync now, open, stop). */
+function libCloud() {
+  if (!gh) { toggleBoards(false); toggleGitHub(true); if (!libRepo) toast('Sign in to GitHub first, then choose the library’s repository (☁ in the library).', 8000); return; }
+  if (!libRepo) { chooseLibRepo(); return; }
+  showMenu($('libCloud'), [
+    ['sync now', () => { libLast = 0; libSync(); }],
+    ['open the repository', () => window.open(`https://github.com/${libRepo.owner}/${libRepo.repo}/tree/${libRepo.branch.split('/').map(encodeURIComponent).join('/')}`, '_blank', 'noopener')],
+    ['keep it elsewhere…', () => chooseLibRepo()],
+    ['stop keeping it on GitHub…', stopLibRepo, true],
+  ]);
+}
+
+async function chooseLibRepo() {
+  const d = $('libRepoDialog');
+  const sel = $('libRepoSel');
+  sel.replaceChildren();
+  d.showModal();
+  try { ghRepos ??= await gh.repos(); } catch (e) { toast(e.message, 8000); d.close(); return; }
+  const writable = ghRepos.filter((r) => r.canPush);
+  sel.replaceChildren(...writable.map((r) => { const o = document.createElement('option'); o.value = r.full; o.textContent = `${r.full}${r.private ? ' (private)' : ''}`; return o; }));
+  if (libRepo) sel.value = `${libRepo.owner}/${libRepo.repo}`;
+  const pick = () => { const r = writable.find((x) => x.full === sel.value); $('libRepoBranch').value = r && libRepo && `${libRepo.owner}/${libRepo.repo}` === r.full ? libRepo.branch : r?.defaultBranch ?? ''; };
+  sel.onchange = pick;
+  pick();
+  $('libRepoInstall').href = installUrl();
+  $('libRepoInstallNote').hidden = gh.auth?.kind !== 'app';
+}
+
+function useLibRepo() {
+  const r = ghRepos?.find((x) => x.full === $('libRepoSel').value);
+  const branch = $('libRepoBranch').value.trim() || r?.defaultBranch;
+  if (!r || !isSafeRef(branch)) { toast('Choose a repository and a branch.'); return; }
+  const next = { owner: r.owner, repo: r.name, branch };
+  $('libRepoDialog').close();
+  if (libKey(next) === libKey(libRepo)) return;
+  libRepo = next;
+  writeJSON(LIB_REPO, libRepo);
+  libError = '';
+  libDone = 0;
+  toast(`The library is kept in ${r.full} now: its boards go there, and the boards there come here.`, 8000);
+  libLast = 0;
+  libSync();
+}
+
+function stopLibRepo() {
+  if (!confirm(`Stop keeping the library in ${libRepo.owner}/${libRepo.repo}? The boards stay here (each still linked to its file), and the files stay on GitHub.`)) return;
+  libRepo = null;
+  writeJSON(LIB_REPO, null);
+  clearTimeout(libTimer?.id);
+  libTimer = 0;
+  showLibSync();
 }
 
 // ---- GitHub: the file's history -------------------------------------------------
@@ -3336,6 +3726,9 @@ export function start() {
     fillBoardList();
   });
   $('newFolder').addEventListener('click', newFolder);
+  $('libCloud').addEventListener('click', (e) => { e.stopPropagation(); libCloud(); });
+  $('libRepoUse').addEventListener('click', useLibRepo);
+  $('libRepoCancel').addEventListener('click', () => $('libRepoDialog').close());
   // the ⋯ menu goes at a click elsewhere, or when the library scrolls
   addEventListener('pointerdown', (e) => { if (!$('libMenu').hidden && !$('libMenu').contains(e.target)) hideMenu(); }, true);
   $('library').addEventListener('scroll', hideMenu, { passive: true });
@@ -3374,6 +3767,7 @@ export function start() {
     renderer.request();
     if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
     if (meta?.github) updateGitHub();
+    scheduleLibSync(LIB_AFTER_SAVE_MS);
   });
 
   $('shareBtn').addEventListener('click', () => { toggleExport(false); toggleGitHub(false); toggleShare(); });
@@ -3393,7 +3787,7 @@ export function start() {
   $('ghOpenRepo').addEventListener('change', listGitHubFiles);
   $('ghHistory').addEventListener('toggle', () => { if ($('ghHistory').open) loadHistory(); });
   $('ghMore').addEventListener('click', () => loadHistory(true));
-  auth.onchange = () => { useCredentials().catch(() => {}).finally(updateGitHub); };
+  auth.onchange = () => { useCredentials().catch(() => {}).finally(() => { updateGitHub(); showLibSync(); libSyncSoon(); }); };
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   addEventListener('storage', shareChanged);
   addEventListener('storage', linkChanged);
@@ -3447,10 +3841,11 @@ export function start() {
 
   addEventListener('hashchange', navigate);
   addEventListener('pagehide', () => { finishEdit(); flush(); makeThumb(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); makeThumb(); } else checkForUpdate(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); makeThumb(); } else { checkForUpdate(); libSyncSoon(); } });
   // a newer version: asked when the page comes back into sight, and now and then while open
   setInterval(() => checkForUpdate(true), UPDATE_EVERY_MS);
-  addEventListener('online', () => checkForUpdate());
+  addEventListener('online', () => { checkForUpdate(); libSyncSoon(); });
+  addEventListener('offline', showLibSync);
   $('updateReload').addEventListener('click', reloadForUpdate);
   $('updateLater').addEventListener('click', () => {
     $('updateBar').hidden = true;
@@ -3463,5 +3858,6 @@ export function start() {
   if (sweepDue(Number(localStorage.getItem(SWEPT) ?? NaN), Date.now())) scheduleSweep(15000);
   (back ? finishSignIn(back) : useCredentials())
     .catch((e) => toast(`GitHub: ${e.message}`, 8000))
-    .finally(() => { updateGitHub(); ghCheck(); });
+    .finally(() => { updateGitHub(); ghCheck(); showLibSync(); libSyncSoon(); });
+  setInterval(() => { if (!document.hidden) libSyncSoon(); }, LIB_EVERY_MS);
 }

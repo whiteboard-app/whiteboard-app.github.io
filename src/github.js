@@ -223,6 +223,82 @@ export class GitHub {
     const r = await this.request('PUT', `${repoUrl(owner, name)}/contents/${enc(path)}`, { body });
     return { sha: r.content.sha, commit: { sha: r.commit.sha, html_url: r.commit.html_url } };
   }
+
+  // ---- a library: many files, read as a tree and written in one commit (the Git data API)
+
+  /**
+   * Where a branch is: its last commit and that commit's tree; null for an empty repository
+   * (which has no branch yet).
+   * @returns {Promise<{commit: string, tree: string}|null>}
+   */
+  async head(owner, name, branch) {
+    let b;
+    try {
+      b = await this.request('GET', `${repoUrl(owner, name)}/branches/${encRef(branch)}`);
+    } catch (e) {
+      if (e.status === 404 || e.status === 409) {
+        // no such branch, or no commit at all: an empty repository has nothing at /commits
+        const empty = await this.request('GET', `${repoUrl(owner, name)}/commits?per_page=1`).then(() => false, (e2) => e2.status === 409);
+        if (empty) return null;
+      }
+      throw e;
+    }
+    const commit = b?.commit?.sha, tree = b?.commit?.commit?.tree?.sha;
+    if (!isSha(commit) || !isSha(tree)) throw new GitHubError(400, 'GitHub sent no commit for the branch.');
+    return { commit, tree };
+  }
+
+  /**
+   * The files of a tree, however deep: path, blob sha and size each (only those with a safe
+   * path). @returns {Promise<{path: string, sha: string, size: number}[]>}
+   */
+  async files(owner, name, tree) {
+    if (!isSha(tree)) throw refuse('tree', tree);
+    const t = await this.request('GET', `${repoUrl(owner, name)}/git/trees/${tree}?recursive=1`);
+    if (t.truncated) throw new GitHubError(400, 'The repository holds too many files for GitHub to list them at once.');
+    return (Array.isArray(t.tree) ? t.tree : [])
+      .filter((e) => e.type === 'blob' && isSafePath(e.path) && isSha(e.sha))
+      .map((e) => ({ path: e.path, sha: e.sha, size: Number(e.size) || 0 }));
+  }
+
+  /** A blob as text. */
+  async blob(owner, name, sha) {
+    if (!isSha(sha)) throw refuse('blob', sha);
+    const b = await this.request('GET', `${repoUrl(owner, name)}/git/blobs/${sha}`);
+    return new TextDecoder().decode(base64ToBytes(b.content || ''));
+  }
+
+  /** Keep `text` as a blob; its sha. */
+  async putBlob(owner, name, text) {
+    const r = await this.request('POST', `${repoUrl(owner, name)}/git/blobs`, { body: { content: bytesToBase64(new TextEncoder().encode(text)), encoding: 'base64' } });
+    if (!isSha(r?.sha)) throw new GitHubError(400, 'GitHub kept no blob.');
+    return r.sha;
+  }
+
+  /**
+   * One commit on `branch` over `parent` (its last commit, with tree `base`), changing files:
+   * `{path, sha}` puts the blob there, `{path, sha: null}` deletes the file. If the branch
+   * moved on meanwhile, GitHub refuses (422, `conflict` set): nothing is written.
+   * @returns {Promise<string>} the new commit's sha
+   */
+  async commitFiles(owner, name, branch, { parent, base, changes, message }) {
+    if (!isSha(parent) || !isSha(base)) throw refuse('commit', parent);
+    const url = repoUrl(owner, name);
+    const entries = changes.map((c) => {
+      if (!isSafePath(c.path)) throw refuse('path in the repository', c.path);
+      if (c.sha !== null && !isSha(c.sha)) throw refuse('blob', c.sha);
+      return { path: c.path, mode: '100644', type: 'blob', sha: c.sha };
+    });
+    const tree = await this.request('POST', `${url}/git/trees`, { body: { base_tree: base, tree: entries } });
+    const commit = await this.request('POST', `${url}/git/commits`, { body: { message, tree: tree.sha, parents: [parent] } });
+    try {
+      await this.request('PATCH', `${url}/git/refs/heads/${enc(branch, 'branch')}`, { body: { sha: commit.sha, force: false } });
+    } catch (e) {
+      if (e.status === 422 || e.status === 409) { e.body = { ...(e.body ?? {}), conflict: true }; }
+      throw e;
+    }
+    return commit.sha;
+  }
 }
 
 function slimRepo(r) {

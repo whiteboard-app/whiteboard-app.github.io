@@ -316,12 +316,17 @@ button.mode { padding: 3px 8px; }
   padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
   background: var(--panel); color: var(--ink);
 }
-.libhead { display: grid; grid-template-columns: 1fr minmax(150px, 280px) auto auto; grid-template-areas: "crumbs search sort close"; align-items: center; gap: 8px; }
+.libhead { display: grid; grid-template-columns: 1fr minmax(150px, 280px) auto auto auto; grid-template-areas: "crumbs search sort cloud close"; align-items: center; gap: 8px; }
 .libhead .crumbs { grid-area: crumbs; }
 .libhead .boardsearch { grid-area: search; }
 #libSort { grid-area: sort; }
 #libClose { grid-area: close; justify-self: end; }
-@media (max-width: 600px) { .libhead { grid-template-columns: 1fr auto; grid-template-areas: "crumbs close" "search sort"; } }
+#libCloud { grid-area: cloud; border-color: var(--rule-soft); color: var(--ink-soft); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+#libCloud.bad { color: var(--bad); border-color: var(--bad); }
+.dialog .field { display: flex; flex-direction: column; gap: 4px; color: var(--ink-soft); font-size: 12px; }
+.dialog input[type="text"] { min-height: 30px; padding: 0 8px; }
+.dialog { max-width: min(440px, calc(100vw - 24px)); }
+@media (max-width: 600px) { .libhead { grid-template-columns: 1fr auto auto; grid-template-areas: "crumbs cloud close" "search search sort"; } }
 .crumbs { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 .crumbs button { font-size: inherit; font-weight: inherit; color: var(--ink-soft); background: none; padding: 0 6px; }
 .crumbs button:hover { color: var(--accent); background: none; }
