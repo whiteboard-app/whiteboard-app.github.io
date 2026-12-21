@@ -159,17 +159,22 @@ export async function saveChange(meta, removedIds, records, own = {}) {
     const items = tx.objectStore('items');
     for (const id of removedIds) items.delete([meta.id, id]);
     for (const r of records) items.put({ ...r, b: meta.id });
-    const assets = tx.objectStore('assets');
-    for (const id of usedAssets(records)) {
-      const req = assets.get(id);
-      req.onsuccess = () => {
-        if (req.result?.unused === undefined) return;
-        const { unused, ...rest } = req.result;
-        assets.put(rest);
-      };
-    }
+    unmark(tx, records);
   });
   return done(tx);
+}
+
+/** Take the mark (sweepAssets) off the pictures `records` use, in `tx`, which writes them. */
+function unmark(tx, records) {
+  const assets = tx.objectStore('assets');
+  for (const id of usedAssets(records)) {
+    const req = assets.get(id);
+    req.onsuccess = () => {
+      if (req.result?.unused === undefined) return;
+      const { unused, ...rest } = req.result;
+      assets.put(rest);
+    };
+  }
 }
 
 /**
@@ -198,12 +203,14 @@ export async function setPlace(id, place) {
  * @param {string} from  @param {BoardMeta} meta
  */
 export async function copyBoard(from, meta) {
-  const tx = (await db()).transaction(['boards', 'items', 'thumbs'], 'readwrite');
+  const tx = (await db()).transaction(['boards', 'items', 'thumbs', 'assets'], 'readwrite');
   tx.objectStore('boards').put(meta);
   const items = tx.objectStore('items');
   const req = items.getAll(itemsOf(from));
   req.onsuccess = () => {
-    for (const { b, v, ...r } of req.result) if (!r.del) items.put({ ...r, v: [0, ''], b: meta.id });
+    const copies = req.result.filter((r) => !r.del).map(({ b, v, ...r }) => ({ ...r, v: [0, ''], b: meta.id }));
+    for (const r of copies) items.put(r);
+    unmark(tx, copies); // as saveChange does: sweepAssets counts on it
   };
   const thumbs = tx.objectStore('thumbs');
   const t = thumbs.get(from);
@@ -272,34 +279,49 @@ export async function getAsset(id) {
   return (await result(tx.objectStore('assets').get(id)))?.blob;
 }
 
+/** How many item records a sweep reads at a time, each batch in a transaction of its own. */
+const SWEEP_BATCH = 500;
+
 /**
  * Sweep the pictures (assets.js): mark those no item of any board refers to, nor `keep` (what
  * this tab still holds: undo, the copied items, the open board), take the mark off those used
- * again, and delete those marked a day before `now` or more. All in one transaction over
- * items and pictures, so that a picture kept or used meanwhile is not deleted. Nothing while
- * the store waits for other tabs (null).
+ * again, and delete those marked a day before `now` or more. Nothing while the store waits for
+ * other tabs (null).
+ *
+ * The items are read a batch at a time, only to read, so that saving goes on meanwhile and only
+ * a batch is in memory; then the pictures are changed in one transaction of their own. A picture
+ * used by an item written meanwhile is still never deleted: every write of an item takes its
+ * picture's mark off in the same transaction (saveChange, copyBoard), and putAsset writes one
+ * unmarked, so such a picture is unmarked, or marked just now by another sweep, when the
+ * pictures are swept, and is marked at most. An item not written meanwhile keeps its key, so
+ * one of the batches reads it.
  * @param {{keep?: Iterable<string>, now?: number}} [o]
  * @returns {Promise<{pictures: number, marked: number, unmarked: number, deleted: number}|null>}
  */
 export async function sweepAssets({ keep = [], now = Date.now() } = {}) {
   if (blocked) return null;
-  const tx = (await db()).transaction(['items', 'assets'], 'readwrite');
+  const used = new Set(keep);
+  for (let after = null; ;) {
+    const tx = (await db()).transaction('items');
+    const rows = await result(tx.objectStore('items').getAll(after && IDBKeyRange.lowerBound(after, true), SWEEP_BATCH));
+    usedAssets(rows, used);
+    if (rows.length < SWEEP_BATCH) break;
+    const last = rows[rows.length - 1];
+    after = [last.b, last.id];
+  }
+  const tx = (await db()).transaction('assets', 'readwrite');
   const counts = { pictures: 0, marked: 0, unmarked: 0, deleted: 0 };
-  const req = tx.objectStore('items').getAll();
-  req.onsuccess = () => {
-    const used = usedAssets(req.result, new Set(keep));
-    const cursor = tx.objectStore('assets').openCursor();
-    cursor.onsuccess = () => {
-      const c = cursor.result;
-      if (!c) return;
-      const { unused, ...rest } = c.value;
-      counts.pictures++;
-      const fate = assetFate(unused, used.has(rest.id), now);
-      if (fate === 'mark') { c.update({ ...rest, unused: now }); counts.marked++; }
-      else if (fate === 'unmark') { c.update(rest); counts.unmarked++; }
-      else if (fate === 'delete') { c.delete(); counts.deleted++; }
-      c.continue();
-    };
+  const cursor = tx.objectStore('assets').openCursor();
+  cursor.onsuccess = () => {
+    const c = cursor.result;
+    if (!c) return;
+    const { unused, ...rest } = c.value;
+    counts.pictures++;
+    const fate = assetFate(unused, used.has(rest.id), now);
+    if (fate === 'mark') { c.update({ ...rest, unused: now }); counts.marked++; }
+    else if (fate === 'unmark') { c.update(rest); counts.unmarked++; }
+    else if (fate === 'delete') { c.delete(); counts.deleted++; }
+    c.continue();
   };
   await done(tx);
   return counts;

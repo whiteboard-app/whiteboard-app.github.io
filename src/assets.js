@@ -12,7 +12,8 @@
 // picture deleted on a board and kept only in another tab's undo for longer comes back
 // without its bytes: drawn as missing, and asked for from the others if the board is shared.
 //
-// Pure: store.js reads and changes the records, in one transaction.
+// Pure: store.js reads and changes the records (sweepAssets says why that is safe outside
+// one transaction).
 
 /** How long a picture stays marked unused before it is deleted. */
 export const GRACE_MS = 24 * 3600 * 1000;
