@@ -71,6 +71,25 @@ test('on a blackboard: its colour, ink as shown on it', async () => {
   assert.match(await slideshowHTML(board(), { surface: '"><script>' }, assets), /<body class="paper">/);
 });
 
+test('a highlighter on two slides: each slide has clip paths of its own, under ids of its own', async () => {
+  const items = [
+    makeImage({ id: 'img1', x: 0, y: 0, w: 150, h: 300, asset: A, z: 1 }),
+    makeImage({ id: 'img2', x: 250, y: 0, w: 150, h: 300, asset: A, z: 2 }),
+    makeStroke({ id: 'hl', tool: 'highlighter', color: '#ffff00', size: 20, pts: [50, 100, 0.5, 350, 100, 0.5], z: 3 }),
+    makeFrame({ id: 'f1', x: 0, y: 0, w: 200, h: 300, name: 'one', order: 1, z: 4 }),
+    makeFrame({ id: 'f2', x: 200, y: 0, w: 200, h: 300, name: 'two', order: 2, z: 5 }),
+  ];
+  const html = await slideshowHTML(items, { surface: 'blackboard' }, assets);
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids.filter((v, i) => ids.indexOf(v) !== i), [], 'no id twice');
+  const [one, two] = sections(html).map((m) => m[2]);
+  assert.match(one, /<clipPath id="s1-hl-hl-in"><path d="M0,0 150,0 150,300 0,300Z"/);
+  assert.match(one, /url\(#s1-hl-hl-in\)/);
+  assert.match(two, /<clipPath id="s2-hl-hl-in"><path d="M250,0 400,0 400,300 250,300Z"/);
+  assert.match(two, /url\(#s2-hl-hl-in\)/);
+  assert.doesNotMatch(two, /#s1-/);
+});
+
 test('a board without frames is one slide of it all', async () => {
   const html = await slideshowHTML([line(0, 0, 1)], {}, assets);
   assert.equal(sections(html).length, 1);
