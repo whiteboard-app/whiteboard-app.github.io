@@ -4,7 +4,8 @@
 // pastes tiles, and a change redraws just the tiles it touches. Tiles come in zoom levels
 // (powers of two); a frame uses the level at or just above the screen's resolution and
 // scales it down by at most half, so ink stays sharp. A tile that is missing (and cannot be
-// drawn within this frame's time) is stood in for by a coarser one, or by its old self.
+// drawn within this frame's time) is stood in for by a coarser one, or by its old self, or by
+// the finer ones under it.
 //
 // Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
 // the editor draws live: the stroke in progress, the lasso, the selection, space being put in
@@ -913,7 +914,10 @@ export class Renderer {
     return out;
   }
 
-  /** Stand in for a tile not drawn yet with a coarser one that is. */
+  /**
+   * Stand in for a tile not drawn yet with a coarser one that is, else with the finer ones
+   * that are (just zoomed out: the coarser are not drawn yet, the finer still kept).
+   */
   #fallback(level, i, j, size, px, py) {
     for (let up = 1; up <= 4; up++) {
       const f = 2 ** up;
@@ -926,6 +930,17 @@ export class Renderer {
       const x0 = px(i * size), y0 = py(j * size);
       this.ctx.drawImage(t.canvas, sx, sy, sub, sub, x0, y0, px((i + 1) * size) - x0, py((j + 1) * size) - y0);
       return;
+    }
+    // its four quarters, one level finer (one not kept is left blank, as the tile was)
+    const half = size / 2;
+    for (let b = 0; b < 2; b++) {
+      for (let a = 0; a < 2; a++) {
+        const ci = 2 * i + a, cj = 2 * j + b;
+        const t = this.#use(`${level + 1}/${ci}/${cj}`);
+        if (!t?.canvas) continue;
+        const x0 = px(ci * half), y0 = py(cj * half);
+        this.ctx.drawImage(t.canvas, x0, y0, px((ci + 1) * half) - x0, py((cj + 1) * half) - y0);
+      }
     }
   }
 

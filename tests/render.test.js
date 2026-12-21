@@ -253,6 +253,32 @@ test('a stroke drawn small at a scale that keeps changing is simplified once, no
   assert.ok(paths - before <= 2, `${paths - before} paths made`);
 });
 
+test('just zoomed out, a tile not drawn yet is stood in for by the finer ones kept', () => {
+  const items = [];
+  for (let k = 0; k < 600; k++) items.push(makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [(k % 30) * 40, Math.floor(k / 30) * 40, 0.5, (k % 30) * 40 + 30, Math.floor(k / 30) * 40 + 30, 0.5] }));
+  const r = renderer(items);
+  // the screen's drawImage calls, recorded
+  const drawn = [];
+  const screen = anything();
+  r.ctx = new Proxy(screen, { get: (t, k) => (k === 'drawImage' ? (img, ...rest) => drawn.push([img, ...rest]) : screen[k]) });
+  const now = performance.now;
+  try {
+    performance.now = () => 0;
+    r.draw(); // zoom 1, given all the time it takes: every tile drawn
+    const tiles = new Set([...r.tiles.values()].map((t) => t.canvas).filter(Boolean));
+    assert.ok(tiles.size > 10);
+    drawn.length = 0;
+    r.editor.camera = { x: 0, y: 0, zoom: 0.49 };
+    let calls = 0;
+    performance.now = () => (calls++ < 2 ? 0 : 100); // past the budget after the first tile
+    r.draw();
+    const stood = drawn.filter(([img]) => tiles.has(img));
+    assert.ok(stood.length >= tiles.size - 4, `${stood.length} of ${tiles.size} finer tiles drawn`);
+  } finally {
+    performance.now = now;
+  }
+});
+
 test('the board is shown exactly the size it is drawn for', () => {
   // in CSS units (100vw × 100vh) it could be stretched: on an iPad, 100vh is taller than the
   // window while Safari's bars show, and the line would sit below the pencil
