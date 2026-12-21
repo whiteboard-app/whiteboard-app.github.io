@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Touches, TAKE_BACK_MS, TAP_MS, PALM_BEFORE_MS } from '../src/touch.js';
 import { Editor } from '../src/editor.js';
-import { Board, makeStroke } from '../src/board.js';
+import { Board, makeStroke, makePages } from '../src/board.js';
 import * as cam from '../src/camera.js';
 
 const finger = (id, x, y, time) => ({ id, type: 'touch', x, y, time });
@@ -104,7 +104,8 @@ test('after a pen, one finger pans and the pen takes back what a finger began', 
   assert.deepEqual(t.up(finger(3, 130, 90, 130)), []);
   // later, one finger pans
   assert.deepEqual(t.down(finger(6, 100, 100, 700)), []);
-  const [v] = t.move(finger(6, 130, 90, 720));
+  const [m, v] = t.move(finger(6, 130, 90, 720));
+  assert.equal(m.type, 'mark', 'the view as it was, before it moves');
   assert.deepEqual([v.type, v.dx, v.dy, v.f], ['view', 30, -10, 1]);
   assert.deepEqual(t.up(finger(6, 130, 90, 730)), []);
   // and two still pinch
@@ -310,18 +311,41 @@ test('a finger alone just before the pen was the hand: the view it panned goes b
   // the palm lands and slides, past a tap, so the view moves…
   t.down(finger(1, 500, 500, 2000));
   const sent = [...t.move(finger(1, 520, 510, 2100)), ...t.move(finger(1, 540, 530, 2350)), ...t.move(finger(1, 545, 532, 2400))];
-  const [dx, dy] = sent.reduce(([x, y], v) => [x + v.dx, y + v.dy], [0, 0]);
+  assert.deepEqual(kinds(sent), ['mark', 'view', 'view', 'view'], 'the view marked before it first moves');
+  const [dx, dy] = sent.slice(1).reduce(([x, y], v) => [x + v.dx, y + v.dy], [0, 0]);
   assert.deepEqual([dx, dy], [45, 32]);
   // …then the pencil writes: the view goes back where it was
   const out = t.down({ id: 9, type: 'pen', x: 100, y: 100, time: 2500 });
-  assert.deepEqual(kinds(out), ['view', 'down']);
-  assert.deepEqual([out[0].dx, out[0].dy, out[0].f], [-45, -32, 1]);
+  assert.deepEqual(kinds(out), ['back', 'down']);
   // a palm that only jiggled (held back, as a tap might be) moves nothing at all
   t.up({ id: 9, type: 'pen', x: 100, y: 100, time: 2600 });
   t.up(finger(1, 545, 532, 2650));
   t.down(finger(2, 500, 500, 4000));
   assert.deepEqual(t.move(finger(2, 504, 503, 4050)), []);
   assert.deepEqual(kinds(t.down({ id: 9, type: 'pen', x: 100, y: 100, time: 4100 })), ['down']);
+});
+
+test('the view a palm panned is put back where it was, also where the pages held it still', () => {
+  const ed = new Editor(new Board([makePages({ x: 0, y: 0, w: 793.7, h: 1122.52, n: 3 })]));
+  ed.setViewport(800, 600);
+  ed.showPage(0);
+  const start = ed.camera;
+  const t = new Touches();
+  let mark = null;
+  // as ui.js does
+  const run = (as) => {
+    for (const a of as) {
+      if (a.type === 'view') ed.moveView(a.dx, a.dy, a.x, a.y, a.f);
+      else if (a.type === 'mark') mark = ed.camera;
+      else if (a.type === 'back') ed.setCamera(mark);
+    }
+  };
+  run(t.move({ id: 9, type: 'pen', x: 0, y: 0, time: 0 })); // a pen was seen
+  run(t.down(finger(1, 400, 300, 1000))); // the palm lands
+  for (let k = 1; k <= 10; k++) run(t.move(finger(1, 400 + 3 * k, 300 + 10 * k, 1400 + k))); // and drags down: above the first page, held
+  assert.ok(Math.abs(ed.camera.y - start.y) < 1e-6, 'no room above the first page');
+  run(t.down({ id: 2, type: 'pen', x: 300, y: 300, time: 1500 })); // the pen lands
+  for (const k of ['x', 'y', 'zoom']) assert.ok(Math.abs(ed.camera[k] - start[k]) < 1e-6, `${k}: where it was, not 100 px off`);
 });
 
 test('fingers landing while the pen hovers over the board are the hand', () => {
@@ -335,7 +359,7 @@ test('fingers landing while the pen hovers over the board are the hand', () => {
   assert.deepEqual([...t.up(finger(1, 450, 420, 200)), ...t.up(finger(2, 420, 380, 220))], [], 'no undo');
   // the pencil gone a while: one finger pans again
   t.down(finger(3, 100, 100, 100 + 1000));
-  assert.equal(t.move(finger(3, 140, 100, 1500))[0].dx, 40);
+  assert.equal(t.move(finger(3, 140, 100, 1500))[1].dx, 40);
 });
 
 test('an eraser drag taken back gives back what could be redone', () => {

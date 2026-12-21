@@ -373,6 +373,12 @@ export class Editor {
       if (!e) return; // taken away: no click
       const item = g.item.kind === 'text' ? this.board.get(g.item.id) : null;
       const [wx, wy] = g.start;
+      if (!item) {
+        // a click on a picture starts a text box there, but only on the pages (a picture
+        // may lie partly off them)
+        const nb = this.board.pages();
+        if (nb && pageAt(nb, wx, wy) < 0) return;
+      }
       this.emit('edit', item ? { item } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
       return;
     }
@@ -1097,15 +1103,36 @@ export class Editor {
       // step that leaves it as it was (highlighter stays under ink between two pictures) is
       // not taken, and the next one is tried
       const near = new Set([...sel, ...overlapping].map((it) => it.id));
+      // of the rest, only pictures change how those are drawn (they split drawOrder's runs):
+      // leave the others out, so that each try is not a sort of the whole board
+      const base = others.filter((it) => near.has(it.id) || it.kind === 'image');
       const shown = (zs) => {
         const moved = sel.map((it, k) => ({ ...it, z: zs[k] }));
-        return drawOrder([...others, ...moved].sort((a, b) => a.z - b.z)).filter((it) => near.has(it.id)).map((it) => it.id).join(' ');
+        return drawOrder([...base, ...moved].sort((a, b) => a.z - b.z)).filter((it) => near.has(it.id)).map((it) => it.id).join(' ');
       };
       const now = shown(sel.map((it) => it.z));
       const forward = where === 'forward';
       const passed = forward ? overlapping.filter((it) => it.z > hi) : overlapping.filter((it) => it.z < lo).reverse();
+      // A step within the run between two pictures, past an item of the other kind than all
+      // the selection's (ink past highlighter, or highlighter past ink), changes nothing from
+      // the step before: known without drawOrder, so that a selection that can go nowhere
+      // does not try every item it overlaps.
+      const mark = (it) => it.kind === 'stroke' && it.tool === 'highlighter';
+      const kind = sel.every(mark) ? true : sel.every((it) => !mark(it) && it.kind !== 'image' && it.kind !== 'frame') ? false : null;
+      const pictureZs = base.filter((it) => it.kind === 'image').map((it) => it.z);
+      const runOf = (it) => {
+        // the pictures under the selection once it is past `it`
+        let lo = 0, hi = pictureZs.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (forward ? pictureZs[m] <= it.z : pictureZs[m] < it.z) lo = m + 1; else hi = m; }
+        return lo;
+      };
       zs = null;
+      let run = -1;
       for (const it of passed) {
+        const r = runOf(it);
+        const same = run === r && kind !== null && it.kind !== 'image' && it.kind !== 'frame' && mark(it) !== kind;
+        run = r;
+        if (same) continue;
         const t = forward ? past(it) : under(it);
         if (shown(t) !== now) { zs = t; break; }
       }

@@ -133,7 +133,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   one finger pans and fingers are ignored while the pen is down, hovers (`HOVER_MS` since a
   pen's move with nothing down; a hovering pen counts as seen) or was just lifted
   (`PALM_MS`). A lone finger that landed within `PALM_BEFORE_MS` of the pen and is still
-  down was the hand: its pan is sent back (`lone`), and what was held back dropped; a
+  down was the hand: the view is put back as it was (`mark` before its pan first moved it, then
+  `back`: on pages the view may have moved less than the finger), and what was held back dropped; a
   pinch, or an older pan, stays. Safari's `gesture*` events are
   ignored while fingers are down (iOS sends them for a finger pinch too). Nothing on the page
   but text fields can be selected (app.css: a resting palm is a long press), and the board's
@@ -161,13 +162,14 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `makePages`; read by `readItem` within `MAX_PAGES`): n pages of w × h one under another,
   `NOTEBOOK_GAP` apart. Being an item, adding, deleting and moving pages (`addPage`,
   `deletePage`, `movePage`: the page and what is on it, by the middle of each item's box,
-  `itemPage`) are one commit each with what they move: undone, shared, merged and kept in files like any
+  `itemPage`; a deleted page takes only what reaches across it within half a gap of it, not
+  what is off the pages above, below or beside it) are one commit each with what they move: undone, shared, merged and kept in files like any
   change. It is not in the index (`Board.#put`: nothing finds it by place, so no lasso,
   eraser or click), not drawn (`drawOrder`), not in `bounds`, `beyond` or `selectAll`;
   `transformItem` leaves it as it is. Of two (two peers made pages at once), the smallest id
   (`Board.pages()`, `notebookOf`). On pages: a finished stroke is cut to them (`clipToPages`),
   the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
-  the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (zoomed out
+  the one in view (`#pdfIntoPages`, no frames; only as many as the board has room for are drawn), every camera goes through `limitView` (zoomed out
   no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`.
   The pages pane (ui.js, its button beside ☰ on boards of pages; wanted or not in `whiteboard:pagePane`) lists a picture of each
   page (`Renderer.thumbnail` of its `pageRect`), drawn for those in sight (an

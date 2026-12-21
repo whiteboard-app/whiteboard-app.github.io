@@ -848,6 +848,26 @@ test('restacking forward or backward skips steps that would not show: past a fra
   assert.deepEqual(drawOrder(ed2.board.all()).map((i) => i.id), [p.id, q.id, h.id]);
 });
 
+test('restacking a highlighter forward past many ink strokes is quick, whether a picture ends the run or not', () => {
+  const N = 3000;
+  const strokes = Array.from({ length: N }, (_, i) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [i % 100, -5, 0.5, i % 100, 5, 0.5], z: i + 1 }));
+  const h = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [0, 0, 0.5, 100, 0, 0.5], z: 0 });
+  const ed = setup([h, ...strokes]);
+  ed.setSelection([h.id]);
+  let t = performance.now();
+  ed.restack('forward');
+  assert.ok(performance.now() - t < 300, 'no sort of the board per stroke');
+  assert.equal(ed.board.get(h.id).z, 0, 'it shows under ink whatever its z: no step');
+  // a picture far off splits the run: past the stroke after it, the highlighter shows over the ones before
+  const far = makeImage({ x: 5000, y: 5000, w: 10, h: 10, asset: 'a'.repeat(64), z: N - 0.5 });
+  const ed2 = setup([h, ...strokes, far]);
+  ed2.setSelection([h.id]);
+  t = performance.now();
+  ed2.restack('forward');
+  assert.ok(performance.now() - t < 300);
+  assert.ok(ed2.board.get(h.id).z > N, 'past the stroke above the picture');
+});
+
 test('the selection\'s box follows the board: a move, an undo, a change from a peer', () => {
   const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 10, 0, 0.5], z: 1 });
   const ed = setup([s]);
