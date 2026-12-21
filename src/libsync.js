@@ -151,7 +151,25 @@ export function planPush({ files, boards, lib, gone = [] }) {
     taken.add(fold(path));
     write.push({ id: b.id, path, from: now && now !== path ? now : null });
   }
-  return { write, remove };
+  // a path freed here and given to another board is written, not deleted: one commit cannot
+  // do both to one path
+  const written = new Set(write.map((w) => w.path));
+  for (const w of write) if (w.from && written.has(w.from)) w.from = null;
+  return { write, remove: remove.filter((p) => !written.has(p)) };
+}
+
+/**
+ * The deletions still to be written once a sync took in what changed there: `still` (planPull's
+ * `gone`, planned from the list as it was then, `before`), and those made meanwhile (in `now`,
+ * the list as it is now, but not in `before`), which win over an older one of their path.
+ * @param {RepoFile[]} before @param {RepoFile[]} still @param {RepoFile[]} now
+ */
+export function goneAfter(before, still, now) {
+  const key = (d) => `${d.path}\n${d.sha}`;
+  const was = new Set(before.map(key));
+  const added = now.filter((d) => !was.has(key(d)));
+  const paths = new Set(added.map((d) => d.path));
+  return [...still.filter((d) => !paths.has(d.path)), ...added];
 }
 
 /**

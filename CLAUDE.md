@@ -321,7 +321,17 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   without force; refused if the branch moved on, then the sync starts again). Favourites and
   empty folders are `LIBRARY_FILE`, merged as sets against the last synced (`mergeSets`,
   `whiteboard:libraryBase`). One sync at a time, one tab at a time (Web Locks); the per-board
-  GitHub actions wait for it (`ghTask`). A board changed since its last sync is found by
+  GitHub actions wait for it (`ghTask`), and a sync asked for meanwhile runs after them. A tab
+  holds a shared Web Lock on the board it shows (`whiteboard-open:<id>`, `holdOpen`), taken
+  before it reads the board's items: a sync merges a file into a stored board only while no
+  tab holds it (`isOpen`, asked before and after `mergeStored`, which writes the store behind
+  that tab's editor), and a board whose file was not taken in is not written either; the next
+  sync tries again. A board merged so is linked with `at` from before the merge when the merge
+  kept changes from here, so that they are written. Deletions made while a sync runs are kept
+  (`goneAfter`), and a path one board leaves and another takes is written, not deleted
+  (`planPush`). After a save, a sync comes `LIB_AFTER_SAVE_MS` after the last one, and
+  `LIB_SAVE_GAP_MS` after the last sync at the soonest. A board in the library cannot be
+  unlinked (its file would come back as a second board). A board changed since its last sync is found by
   `updated` past the link's `at`, then by its fingerprint. Boards from the repository get
   their file as their picture until opened.
 
