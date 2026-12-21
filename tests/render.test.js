@@ -126,6 +126,36 @@ test('a picture being decoded at a new size is drawn meanwhile from one decoded 
   assert.equal(near.bitmap, small.bitmap);
 });
 
+test('a picture that cannot be decoded at full size is drawn halved, not missing', async () => {
+  const decode = globalThis.createImageBitmap;
+  // out of memory but halved
+  globalThis.createImageBitmap = async (blob, opts = {}) => {
+    if (!opts.resizeWidth) throw new Error('oom');
+    return decode(blob, opts);
+  };
+  try {
+    const it = makeImage({ x: 0, y: 0, w: 4000, h: 4000, asset: 'big' });
+    const r = renderer([it]);
+    r.loadAsset = async () => new Blob([png(4000, 4000)]);
+    const until = async (f) => { for (let n = 0; n < 10 && !f(); n++) await settle(); return f(); };
+    r.pictureFor(it, 0.25);
+    const far = await until(() => r.pictureFor(it, 0.25).done && r.pictureFor(it, 0.25));
+    assert.equal(far.bitmap.width, 1000);
+    r.pictureFor(it, 1); // fails at full size
+    const near = await until(() => r.pictureFor(it, 1).done && r.pictureFor(it, 1));
+    assert.ok(near.bitmap, 'not missing');
+    assert.equal(near.bitmap.width, 2000, 'the finest size it decodes at');
+    assert.equal(r.pictureFor(it, 0.25).bitmap, far.bitmap, 'and the smaller one still used');
+    // no bytes at all: missing
+    const gone = makeImage({ x: 0, y: 0, w: 10, h: 10, asset: 'gone' });
+    const r2 = renderer([gone]);
+    assert.ok(await until(() => r2.pictureFor(gone, 1).done));
+    assert.equal(r2.pictures.get('gone').state, 'missing');
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+});
+
 test('a text box at a new scale is drawn from its image at another until its own is drawn', async () => {
   waiting = [];
   const it = makeText({ x: 0, y: 0, text: 'Hello $x^2$', size: 24, color: '#000000', w: 100, h: 30 });

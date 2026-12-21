@@ -101,7 +101,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   drawn let go first. Their size is measured in the DOM (`textlayer.js`) when they are edited.
   Pictures are decoded no bigger than they are drawn (halved by powers of two,
   `pictureHalvings`, from the size `pictureSize` reads in their first bytes), and those
-  decoded kept to `PICTURE_BYTES`, the least recently drawn let go first.
+  decoded kept to `PICTURE_BYTES`, the least recently drawn let go first. One that fails to
+  decode at a size (out of memory) is halved once more from then on (`minK`); it is missing
+  only without bytes, or when it cannot be halved further.
 - LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
