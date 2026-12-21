@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf, pageInView } from '../src/pages.js';
-import { Board, makePages, makeStroke, makeText, makeFrame, plain, drawOrder } from '../src/board.js';
+import { Board, makePages, makeStroke, makeText, makeFrame, makeImage, plain, drawOrder } from '../src/board.js';
 import { Editor } from '../src/editor.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
 import { pdfPages } from '../src/pdf.js';
@@ -178,6 +178,45 @@ test('a page is added at any place (before the first, between two, after the las
   assert.equal(ed.camera, cam);
   ed.deletePage(7);
   assert.equal(ed.board.pages().n, 1, 'no such page: nothing');
+});
+
+test('deleting the first or last page leaves what is off the pages, above, below or beside them', () => {
+  const side = makeStroke({ id: 's', tool: 'pen', color: '#000000', size: 2, pts: [5000, 100, 0.5, 5100, 100, 0.5] });
+  const items = () => [ink(-50000, 'up'), ink(-10, 'near'), ink(100, 'a'), side, ink(step + 100, 'b'), ink(2 * step + 100, 'c'), ink(2 * step + 1010, 'gap'), ink(100000, 'down')];
+  const ed = notebook(items());
+  ed.deletePage(2);
+  assert.deepEqual(ys(ed), { up: -50000, near: -10, a: 100, s: 100, b: step + 100, down: 100000 - step }, 'c and what is within half a gap below it go; what is far below moves up with the pages');
+  ed.undo();
+  ed.deletePage(0);
+  assert.deepEqual(ys(ed), { up: -50000, s: 100, b: 100, c: step + 100, gap: step + 1010, down: 100000 - step }, 'a and what is within half a gap above it go; what is far above, or beside, stays');
+  ed.undo();
+  // adding and moving pages keep taking the nearest page's things with it
+  ed.addPage(3);
+  assert.equal(ys(ed).down, 100000, 'after the last: nothing moves');
+  ed.undo();
+  ed.addPage(2);
+  assert.deepEqual([ys(ed).c, ys(ed).gap, ys(ed).down], [3 * step + 100, 3 * step + 1010, 100000 + step]);
+  ed.undo();
+  ed.showPage(2);
+  ed.movePage(-1);
+  assert.deepEqual([ys(ed).c, ys(ed).b, ys(ed).down], [step + 100, 2 * step + 100, 100000 - step]);
+});
+
+test('the text tool on a picture off the pages starts no text box there', () => {
+  const bottom = 1000, gy = 1000 + NOTEBOOK_GAP / 2; // in the gap between pages 1 and 2
+  const pic = makeImage({ id: 'pic', x: 200, y: bottom - 100, w: 400, h: 300, asset: 'a'.repeat(64), z: 1 });
+  const ed = notebook([pic], 2);
+  ed.setCamera({ x: 0, y: bottom - 400, zoom: 1 });
+  ed.setTool('text');
+  const c = ed.camera, at = (wx, wy) => ({ x: (wx - c.x) * c.zoom, y: (wy - c.y) * c.zoom, pressure: 0.5, pointerType: 'mouse', button: 0, buttons: 1 });
+  const edits = [];
+  ed.on((k, d) => { if (k === 'edit') edits.push(d); });
+  ed.pointerDown(at(400, gy));
+  ed.pointerUp({ ...at(400, gy), buttons: 0 });
+  assert.deepEqual(edits, [], 'in the gap: none');
+  ed.pointerDown(at(400, bottom - 50));
+  ed.pointerUp({ ...at(400, bottom - 50), buttons: 0 });
+  assert.equal(edits.length, 1, 'on the page, over the picture: one');
 });
 
 test('on pages, ink is cut at their edges, text is written only on them, pictures land on them', () => {

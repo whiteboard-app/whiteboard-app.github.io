@@ -7,7 +7,8 @@
 // draw (palm rejection): one finger pans, and while the pen is down they are not heard at all;
 // nor while it hovers over the board (a pencil that does, on newer iPads, is about to write),
 // nor just after it is lifted. A finger that landed just before the pen was the hand too: the
-// view it panned goes back.
+// view it panned goes back to where it was (put back, not panned back: on pages the view may
+// have moved less than the finger, or not at all).
 // While fingers may still be tapping, the view they move is held back, and dropped if it was a
 // tap: an undo tap does not jog the view (nor stop following a presenter).
 //
@@ -33,10 +34,12 @@ export const HOVER_MS = 300;
  * @typedef {{type: 'down'|'move'|'up'|'cancel', id: number, at?: Pointer}
  *   | {type: 'abort'}
  *   | {type: 'view', dx: number, dy: number, x: number, y: number, f: number}
+ *   | {type: 'mark'|'back'}
  *   | {type: 'undo'|'redo'}} Action
  *   'down', 'move', 'up', 'cancel': give that pointer's event to the editor ('up' with `at`:
  *   the finger is still down, end the gesture where it is); 'abort': take back the editor's
- *   gesture as if it never was; 'view': pan by (dx, dy), then zoom by f about (x, y).
+ *   gesture as if it never was; 'view': pan by (dx, dy), then zoom by f about (x, y); 'mark':
+ *   remember the view as it is, 'back': put it back as it was at the last 'mark'.
  */
 
 export class Touches {
@@ -49,7 +52,7 @@ export class Touches {
     this.penUpAt = -Infinity;
     /** when the pen was last seen hovering over the board */
     this.penHoverAt = -Infinity;
-    /** the finger panning alone, when it landed, and how far it has moved the view (sent) */
+    /** the finger panning alone, when it landed, and whether it has moved the view (sent) */
     this.lone = null;
     /** the pointer whose gesture the editor follows, or null */
     this.owner = null;
@@ -94,7 +97,7 @@ export class Touches {
       this.tap = { t0: p.time, most: 1, ok: true };
       if (this.penSeen) {
         this.mode = 'pan';
-        this.lone = { id: p.id, t0: p.time, dx: 0, dy: 0 };
+        this.lone = { id: p.id, t0: p.time, sent: false };
         return [];
       }
       this.mode = 'draw';
@@ -149,10 +152,11 @@ export class Touches {
     return [];
   }
 
-  /** Count what a lone finger's pan sent, to take it back if it was the hand. */
+  /** Before a lone finger's pan first moves the view, mark it, to put it back if it was the hand. */
   #panned(out) {
-    if (this.lone) for (const v of out) { this.lone.dx += v.dx; this.lone.dy += v.dy; }
-    return out;
+    if (!this.lone || !out.length || this.lone.sent) return out;
+    this.lone.sent = true;
+    return [{ type: 'mark' }, ...out];
   }
 
   /** Whether what the fingers do may still be a tap (and the view they move is held back). */
@@ -233,8 +237,7 @@ export class Touches {
       if (lone && this.fingers.has(lone.id) && p.time - lone.t0 <= PALM_BEFORE_MS) {
         // a finger alone, just before the pen: the hand, not a pan; the view goes back
         this.held = null;
-        const f = this.fingers.get(lone.id);
-        if (lone.dx || lone.dy) out.push({ type: 'view', dx: -lone.dx, dy: -lone.dy, x: f.x, y: f.y, f: 1 });
+        if (lone.sent) out.push({ type: 'back' });
       } else out.push(...this.#release()); // what the fingers did to the view stays
       this.mode = 'idle';
       this.pinch = null;

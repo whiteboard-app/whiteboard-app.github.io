@@ -3266,10 +3266,12 @@ function placePageGaps() {
       b.className = 'pagegap';
       b.textContent = '+';
     }
-    if (b.dataset.at !== String(at)) {
-      b.dataset.at = String(at);
-      b.title = `add an empty page ${at === 0 ? 'before the first page' : at === nb.n ? 'after the last page' : `between pages ${at} and ${at + 1}`}`;
-      b.setAttribute('aria-label', b.title);
+    b.dataset.at = String(at);
+    // what it says hangs on the number of pages too: set it whenever it differs
+    const title = `add an empty page ${at === 0 ? 'before the first page' : at === nb.n ? 'after the last page' : `between pages ${at} and ${at + 1}`}`;
+    if (b.title !== title) {
+      b.title = title;
+      b.setAttribute('aria-label', title);
     }
     b.style.left = `${sx}px`;
     b.style.top = `${sy}px`;
@@ -3296,7 +3298,9 @@ const paneSeen = new Set();
 /** pages drawn with something still loading (a picture, a text box): drawn again a little later */
 const paneLater = new Set();
 let paneTimer = 0, laterTimer = 0;
-let paneTries = 0;
+/** how often each page in `paneLater` has been drawn again: past `PANE_TRIES`, it is let be */
+const paneTries = new Map();
+const PANE_TRIES = 20;
 let paneObserver = null;
 let paneAt = -1;
 
@@ -3326,6 +3330,7 @@ function updatePagePane() {
     paneSeen.clear();
     paneStale.clear();
     paneLater.clear();
+    paneTries.clear();
     editor.setInset(0);
     return;
   }
@@ -3348,6 +3353,8 @@ function fillPagePane() {
   paneAt = -1;
   paneSeen.clear();
   paneStale.clear();
+  paneLater.clear();
+  paneTries.clear();
   paneObserver ??= new IntersectionObserver((entries) => {
     for (const e of entries) {
       const k = Number(e.target.dataset.k);
@@ -3475,18 +3482,21 @@ function drawPane() {
     const h = (w * nb.h) / nb.w;
     const { complete } = renderer.thumbnail({ box: pageRect(nb, k), w, h, pad: 0, dpr, canvas });
     paneStale.delete(k);
-    if (!complete) paneLater.add(k);
+    // counted per page, so that one that never completes (a text box that will not draw)
+    // does not use up the tries of the others
+    const tries = complete ? 0 : (paneTries.get(k) ?? 0) + 1;
+    if (tries && tries <= PANE_TRIES) { paneLater.add(k); paneTries.set(k, tries); } else { paneLater.delete(k); paneTries.delete(k); }
     drawn++;
   }
   if (todo.length > drawn) schedulePane(16);
-  else if (paneLater.size && !laterTimer && paneTries++ < 20) {
+  else if (paneLater.size && !laterTimer) {
     laterTimer = setTimeout(() => {
       laterTimer = 0;
       for (const k of paneLater) paneStale.add(k);
       paneLater.clear();
       drawPane();
     }, 500);
-  } else if (!paneLater.size) paneTries = 0;
+  }
 }
 
 function updateZoom() {
@@ -3660,6 +3670,10 @@ let pdfImport = null;
 async function importPDF(file, at = null) {
   if (readOnly() || show) return;
   if (pdfImport) { toast('A PDF is being imported already: wait for it to finish.'); return; }
+  // on pages, only as many as there is room for: none are drawn and kept for nothing
+  const room = () => { const nb = editor.board.pages(); return nb ? MAX_NOTEBOOK_PAGES - nb.n : Infinity; };
+  const full = `This board has ${MAX_NOTEBOOK_PAGES} pages, as many as it may: no more can be added.`;
+  if (room() <= 0) { toast(full, 6000); return; }
   const job = pdfImport = { stop: false };
   const on = meta;
   const still = () => !job.stop && meta === on && !readOnly() && !show;
@@ -3687,8 +3701,9 @@ async function importPDF(file, at = null) {
       if (pw === null) { job.stop = true; task.destroy(); } else answer(pw);
     };
     const doc = await task.promise;
-    const n = Math.min(doc.numPages, MAX_PAGES);
-    if (doc.numPages > MAX_PAGES) toast(`Only the first ${MAX_PAGES} of its ${doc.numPages} pages are imported.`, 6000);
+    const n = Math.min(doc.numPages, MAX_PAGES, room());
+    if (n <= 0) { toast(full, 6000); return; }
+    if (doc.numPages > n) toast(`Only the first ${n} of its ${doc.numPages} pages are imported${n < MAX_PAGES ? `: the board has room for no more` : ''}.`, 6000);
     const pages = [];
     for (let k = 1; k <= n && still(); k++) {
       toast(`Importing ${file.name || 'the PDF'}: page ${k} of ${n}…`, 60000);
@@ -3714,7 +3729,11 @@ async function importPDF(file, at = null) {
     const items = editor.insertPages(pages, at, pages.map((_, k) => pageName(file.name, k + 1)));
     // the first page, fitted in the window
     if (items.length) editor.setCamera(fit([items[0].x, items[0].y, items[0].x + items[0].w, items[0].y + items[0].h], innerWidth, innerHeight));
-    toast(n === 1 ? 'The page is on the board, as a slide: write on it.' : `Its ${n} pages are on the board, one under another, as slides.`, 6000);
+    // on pages, the pictures alone (as many as there was room for), as pages; else with frames
+    const paged = !!editor.board.pages(), added = paged ? items.length : items.length / 2;
+    toast(!added ? full
+      : paged ? (added === 1 ? 'The page is in, after the page that was in view: write on it.' : `Its ${added} pages are in, after the page that was in view.`)
+        : added === 1 ? 'The page is on the board, as a slide: write on it.' : `Its ${added} pages are on the board, one under another, as slides.`, 6000);
   } catch (e) {
     if (job.stop) { $('toast').hidden = true; return; }
     console.error(e);
@@ -3793,6 +3812,8 @@ function wireCanvas(canvas) {
   const touches = new Touches();
   /** the text box a finger's press opened */
   let touchEdit = null;
+  /** the view before a lone finger panned it, put back if that finger was the hand */
+  let viewMark = null;
   // the pen held still at the end of a stroke makes it a shape: the editor says when
   let holdTimer = 0, holdAt = null;
   const scheduleHold = () => {
@@ -3842,6 +3863,10 @@ function wireCanvas(canvas) {
         ended();
       } else if (a.type === 'view') {
         editor.moveView(a.dx, a.dy, a.x, a.y, a.f);
+      } else if (a.type === 'mark') viewMark = editor.camera;
+      else if (a.type === 'back') {
+        if (viewMark) editor.setCamera(viewMark);
+        viewMark = null;
       } else if (a.type === 'undo') editor.undo();
       else if (a.type === 'redo') editor.redo();
     }

@@ -220,15 +220,19 @@ export function addPage(nb, after, items, { move, remake }) {
 }
 
 /**
- * Delete page k with what is on it; what lies on the pages after it moves up a page. The last
- * page is not deleted: its things are, and it stays.
+ * Delete page k with what is on it; what lies after it moves up a page. The last page is not
+ * deleted: its things are, and it stays. On page k is what reaches across it and has its
+ * middle within half a gap of it, up or down: what is off the pages, beside page k or above
+ * the first or below the last however far, is not taken with it (it is kept on purpose).
  */
 export function deletePage(nb, k, items, { move, remake }) {
   const mine = [], below = [];
+  const half = NOTEBOOK_GAP / 2;
   for (const it of items) {
     if (it.kind === 'pages') continue;
-    const p = itemPage(nb, it);
-    if (p === k) mine.push(it);
+    // as pageIndexAt, but not kept to the pages
+    const p = Math.floor(((it.bbox[1] + it.bbox[3]) / 2 - nb.y + half) / step(nb));
+    if (p === k) { if (it.bbox[2] >= nb.x - half && it.bbox[0] <= nb.x + nb.w + half) mine.push(it); }
     else if (p > k) below.push(it);
   }
   if (nb.n === 1) return mine.length ? { remove: mine, add: [] } : null;
