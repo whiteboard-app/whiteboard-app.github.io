@@ -27,6 +27,7 @@ export function cleanSegment(s) {
     .trim()
     .replace(/^[.\s]+/, '')
     .slice(0, MAX_SEGMENT)
+    .replace(/[\uD800-\uDBFF]$/, '') // not half an emoji: a path must be well formed to go into a URL
     .trim();
 }
 
