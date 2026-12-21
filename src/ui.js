@@ -4065,8 +4065,9 @@ function layout() {
 }
 
 function resize() {
-  layout();
+  // the new size first: layout's setInset and setEdgeRoom limit the camera against it
   editor.setViewport(innerWidth, innerHeight);
+  layout();
   renderer.resize(innerWidth, innerHeight, devicePixelRatio || 1);
   if (show) showSlide(); // the slide, fitted to the new size (full screen, say)
   if (following) updateFollow(); // the presenter's view, fitted to the new size

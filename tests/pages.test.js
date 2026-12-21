@@ -286,6 +286,17 @@ test('with the pages pane open, the pages are fitted and kept in the room right 
   assert.equal(ed.camera.zoom, full.zoom, 'fitted, it fits the window again');
 });
 
+test('a resize keeps the view within the pages’ limits in the new size', () => {
+  const ed = notebook();
+  ed.setViewport(400, 800);
+  ed.setCamera({ x: 0, y: 0, zoom: 0.01 });
+  const narrow = ed.camera.zoom;
+  ed.setViewport(1600, 900);
+  const nb = ed.board.pages();
+  assert.deepEqual(ed.camera, limitView(ed.camera, nb, 1600, 900));
+  assert.ok(ed.camera.zoom > narrow, 'zoomed in: no page narrower than the wider window');
+});
+
 test('a camera for the room right of the pane, and back; the pages a box reaches', () => {
   const c = { x: 10, y: 20, zoom: 2 };
   assert.deepEqual(intoArea(c, 100), { x: 60, y: 20, zoom: 2 });
