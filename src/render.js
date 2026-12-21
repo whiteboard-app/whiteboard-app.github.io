@@ -336,7 +336,10 @@ export class Renderer {
     this.frame = 0; // counts draw()s: a tile's `used` is the last frame that showed it
     this.pending = false;
     this.spare = [];
-    /** pictures: asset id → {state: 'loading', 'ready' or 'missing', w, h: its size, 0 if unknown} */
+    /**
+     * pictures: asset id → {state: 'loading', 'ready' or 'missing', w, h: its size, 0 if
+     * unknown, minK: the fewest halvings it decodes at, if one more failed}
+     */
     this.pictures = new Map();
     /**
      * pictures decoded, least recently drawn first: `${id}/${halvings}` → {bitmap (null while
@@ -382,7 +385,7 @@ export class Renderer {
     const id = it.asset;
     const p = this.pictures.get(id) ?? this.#readPicture(id);
     if (p.state !== 'ready') return { bitmap: null, done: p.state === 'missing' };
-    const k = p.w ? pictureHalvings(p.w, p.h, it, scale) : 0;
+    const k = Math.max(p.minK ?? 0, p.w ? pictureHalvings(p.w, p.h, it, scale) : 0);
     const key = `${id}/${k}`;
     let b = this.bitmaps.get(key);
     if (b) {
@@ -426,8 +429,9 @@ export class Renderer {
     const opts = k && p.w
       ? { resizeWidth: Math.max(1, Math.round(p.w / 2 ** k)), resizeHeight: Math.max(1, Math.round(p.h / 2 ** k)), resizeQuality: 'high' }
       : {};
+    let bytes = false;
     this.loadAsset(id)
-      .then((blob) => (blob ? createImageBitmap(blob, opts) : null))
+      .then((blob) => { bytes = !!blob; return blob ? createImageBitmap(blob, opts) : null; })
       .then((bmp) => {
         // forgotten meanwhile (another board): not kept
         if (this.bitmaps.get(key) !== b) { bmp?.close?.(); return; }
@@ -443,7 +447,9 @@ export class Renderer {
       .catch(() => {
         if (this.bitmaps.get(key) !== b) return;
         this.bitmaps.delete(key);
-        p.state = 'missing';
+        // not at this size (out of memory, say: a big photo on an iPad): smaller, while it can be
+        if (bytes && p.w && 2 ** (k + 1) <= Math.max(p.w, p.h)) p.minK = Math.max(p.minK ?? 0, k + 1);
+        else p.state = 'missing';
         this.#redrawAsset(id);
       });
     return b;
