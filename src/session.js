@@ -4,8 +4,9 @@
 // Messages (JSON, then encrypted with the board's key):
 //   hello  {name, color, entries, title}      I have come: here is all I have (nothing if I
 //                                             may not edit)
-//   state  {to, name, color, entries, title}  the answer to a hello: all I have (`to`: who
-//                                             asked, a list of them, or '*': everyone)
+//   state  {to, name, color, entries?, title?}  the answer to a hello: I am here, and all I
+//                                             have if the board is mine to give (see #answer;
+//                                             `to`: who asked, a list of them, or '*': everyone)
 //   ops    {entries, title?}           I changed this
 // (`title`: the board's name, [name, version], merged like an item)
 //   aw     {name, color, aw}    where I am and what I point at (cursor, laser), what my
@@ -39,6 +40,8 @@ const MAX_PENDING = 16; // frames coming in pieces at a time
 const MAX_BUFFERED = 2 * MAX_FRAME; // bytes kept in pieces at a time
 const RETRY_MS = 30000; // a picture that has not come is asked for again after this
 const ANSWER_MS = 2000; // hellos are answered (all at once) at most once in this time
+const FALLBACK_MS = 3000; // a newcomer not given the board by those before this browser in line is, this much later for each
+const MAX_OWED = 100; // newcomers the board may still be owed to
 const GIVEN_MS = 10000; // a picture sent (by anyone) is not sent again for this long
 const MAX_SEEN = 4096; // frames remembered (by their IV), so that one sent again is dropped
 const MAX_KNOWN = 1000; // peers whose right to edit is remembered
@@ -96,6 +99,8 @@ export class Session {
     this.answered = -Infinity; // when hellos were last answered
     /** @type {Set<string>} who said hello since, and waits for an answer */
     this.asking = new Set();
+    /** @type {Map<string, number>} who said hello, and when, and may still need the board from here (#answer) */
+    this.owed = new Map();
     /** @type {Map<string, number>} pictures sent lately (by this browser or another), and when */
     this.given = new Map();
     /** @type {Set<string>} the IVs of frames read lately */
@@ -122,7 +127,7 @@ export class Session {
   get canWrite() { return !this.o.verifier || !!this.o.signer; }
   now() { return this.o.now?.() ?? Date.now(); }
 
-  /** Say hello (again, after the relay connection came back): everyone answers with all they have. */
+  /** Say hello (again, after the relay connection came back): everyone answers, and one of them with all it has (#answer). */
   start() {
     const hello = this.#send({ t: 'hello', ...this.#me(), ...this.#all() });
     this.#askAgain(0); // (after the relay came back) what did not come before
@@ -181,6 +186,7 @@ export class Session {
     let gone = false;
     for (const [id, p] of this.peers) if (t - p.seen > QUIET_MS) { this.peers.delete(id); gone = true; }
     if (gone) this.o.onPeers?.(this.peers);
+    if (gone && this.owed.size) this.#schedule();
     for (const [id, at] of this.given) if (t - at >= GIVEN_MS) this.given.delete(id);
     this.#sweep();
     if (this.peers.size) this.#askAgain(RETRY_MS);
@@ -219,24 +225,70 @@ export class Session {
   }
 
   /**
-   * Answer a hello with all this browser has, at most once in ANSWER_MS whoever asks: hellos
-   * sent again and again, or under ever new names, get one answer (to all of them), a little
-   * later, not one board each.
+   * Answer a hello, at most once in ANSWER_MS whoever asks: hellos sent again and again, or
+   * under ever new names, get one answer (to all of them), a little later.
+   *
+   * Everyone answers (the newcomer learns who is here), but the board goes from few: each
+   * editor ranks itself, by id, among the editors that were here before it came (not
+   * `fresh`), and gives the board at once if it is first, else only if no editor in that line
+   * (not fresh to it either) has given it after rank × FALLBACK_MS: those before it may have
+   * gone without a bye. The oldest one here is always first; about ln N of N editors are.
    */
   #answer(from) {
     if (this.asking.size <= 100) this.asking.add(from); // (past that: everyone)
-    if (this.later) return;
-    const state = () => {
-      this.later = 0;
-      this.answered = this.now();
-      // (more than a room holds: no list, everyone takes it)
-      const to = this.asking.size === 1 ? [...this.asking][0] : this.asking.size <= 100 ? [...this.asking] : '*';
-      this.asking.clear();
-      return this.#send({ t: 'state', to, ...this.#me(), ...this.#all() });
-    };
-    const wait = this.answered + ANSWER_MS - this.now();
-    if (wait <= 0) return state();
-    this.later = setTimeout(state, wait);
+    if (this.canWrite) {
+      this.owed.delete(from); // (asked again: from now)
+      if (this.owed.size >= MAX_OWED) this.owed.delete(this.owed.keys().next().value);
+      this.owed.set(from, this.now());
+    }
+    return this.#schedule();
+  }
+
+  /** Where this browser is in line to give `asker` the board: the editors before it (by id) that were here before it. */
+  #rank(asker) {
+    let r = 0;
+    for (const [id, p] of this.peers) if (id !== asker && id < this.peer && this.#inLine(p)) r++;
+    return r;
+  }
+
+  /** An editor that was here before this browser came. */
+  #inLine(p) { return !!p && !p.view && !p.fresh; }
+
+  /** Answer now, or set a timer for when it is time (the next answer, or a board that falls to this browser). */
+  #schedule() {
+    clearTimeout(this.later);
+    this.later = 0;
+    if (this.closing) return;
+    const t = this.now();
+    let at = this.asking.size ? t : Infinity;
+    for (const [id, since] of this.owed) at = Math.min(at, since + this.#rank(id) * FALLBACK_MS);
+    if (at === Infinity) return;
+    at = Math.max(at, this.answered + ANSWER_MS);
+    if (at <= t) return this.#state();
+    this.later = setTimeout(() => this.#state(), at - t);
+  }
+
+  #state() {
+    this.later = 0;
+    const t = this.now();
+    const due = [...this.owed].filter(([id, since]) => t - since >= this.#rank(id) * FALLBACK_MS).map(([id]) => id);
+    if (!this.asking.size && !due.length) return this.#schedule();
+    this.answered = t;
+    for (const id of due) { this.owed.delete(id); if (this.asking.size <= 100) this.asking.add(id); }
+    // (more than a room holds: no list, everyone takes it)
+    const to = this.asking.size === 1 ? [...this.asking][0] : this.asking.size <= 100 ? [...this.asking] : '*';
+    this.asking.clear();
+    const sent = this.#send({ t: 'state', to, ...this.#me(), ...(due.length ? this.#all() : {}) });
+    if (this.owed.size) this.#schedule();
+    return sent;
+  }
+
+  /** Someone in line gave the board to `to`: it is not owed from here any more. */
+  #given(to) {
+    if (!this.owed.size) return;
+    if (to === '*') this.owed.clear();
+    for (const id of typeof to === 'string' ? [to] : Array.isArray(to) ? to : []) this.owed.delete(id);
+    this.#schedule();
   }
 
   // ---- receiving -----------------------------------------------------------------
@@ -357,6 +409,8 @@ export class Session {
         break;
       case 'state':
         if (msg.to === this.peer || msg.to === '*' || (Array.isArray(msg.to) && msg.to.includes(this.peer))) this.#take(msg, trusted);
+        // with the board (from an editor in line): those it went to have it
+        if (trusted && Array.isArray(msg.entries) && this.#inLine(this.peers.get(from))) this.#given(msg.to);
         break;
       case 'ops':
         this.#take(msg, trusted);
@@ -370,6 +424,7 @@ export class Session {
         if (this.known.get(from) === 'view') this.known.delete(from);
         if (this.peers.delete(from)) this.o.onPeers?.(this.peers);
         this.o.onAwareness?.(from, null);
+        if (this.owed.size) this.#schedule(); // one before this browser in line may have gone
         break;
       case 'need':
         for (const id of Array.isArray(msg.ids) ? msg.ids.slice(0, 100) : []) {
