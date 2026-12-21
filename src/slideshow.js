@@ -186,7 +186,8 @@ export async function slideshowHTML(items, { name = 'Whiteboard', surface = 'pap
       `<g clip-path="url(#clip-${k + 1})">`,
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`,
     );
-    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, shown[k], surface)));
+    const pictures = shown[k].filter((it) => it.kind === 'image'); // all highlightSplit looks at
+    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, pictures, surface)));
     out.push('</g>', '</svg>', '</section>');
   });
   out.push(

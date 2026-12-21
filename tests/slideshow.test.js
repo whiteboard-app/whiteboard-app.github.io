@@ -113,3 +113,24 @@ test('names and text are escaped: nothing from the board becomes markup', async 
   assert.match(html, /aria-label="&lt;\/script&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
   assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt; &amp; &lt;\/title&gt;/);
 });
+
+/** n pictures, n highlighter strokes and n pen strokes that count how often their kind is read. */
+function countedBoard(n) {
+  const counter = { reads: 0 };
+  const items = [];
+  for (let i = 0; i < n; i++) {
+    items.push(makeImage({ x: i * 500, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: i + 1 }));
+    items.push(makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 10, pts: [i * 500, 5000, 0.5, i * 500 + 10, 5000, 0.5], z: n + i + 1 }));
+    const pen = { ...makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [i * 500, 9000, 0.5, i * 500 + 10, 9000, 0.5], z: 2 * n + i + 1 }) };
+    Object.defineProperty(pen, 'kind', { get: () => (counter.reads++, 'stroke'), enumerable: true });
+    items.push(Object.freeze(pen));
+  }
+  return { items, counter };
+}
+
+test('on the blackboard, a highlighter looks among the pictures of its slide only', async () => {
+  const n = 60, { items, counter } = countedBoard(n);
+  items.push(makeFrame({ x: -10, y: -10, w: n * 500, h: 10000, name: 'All', order: 1, z: 4 * n }));
+  await slideshowHTML(items, { surface: 'blackboard' }, assets);
+  assert.ok(counter.reads / n < 20, `${counter.reads / n} reads of each pen stroke`);
+});

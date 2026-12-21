@@ -233,6 +233,8 @@ function roundRect(x, y, w, h, r) {
 export async function boardPDF({ items, pages = pdfPages(items), surface = 'paper', title = '', images = new Map(), texts = new Map(), labels = new Map() }) {
   const look = lookOf(surface);
   const ordered = drawOrder([...items]);
+  // the pictures, found once: highlightSplit looks only at them, for every highlighter on every page
+  const pictures = [...items].filter((it) => it.kind === 'image');
   /** @type {(string | [string, Uint8Array] | null)[]} objects by number − 1 */
   const objects = [];
   const alloc = () => objects.push(null);
@@ -291,7 +293,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
         const hl = it.tool === 'highlighter';
         if (hl) highlight = true;
         const lines = strokeRuns(it.tool, it.size, it.pts).map((r) => `${num(r.w, 3)} w ${pathOps(r.d)} S`);
-        const split = hl ? highlightSplit(it, items, surface) : null;
+        const split = hl ? highlightSplit(it, pictures, surface) : null;
         if (split) {
           // as in the .svg: multiplied over the pictures under it, and elsewhere as the surface has
           // it, cut out of each picture in turn (each clip is intersected with the one before)
