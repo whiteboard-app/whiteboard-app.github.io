@@ -3,7 +3,8 @@
 // It keeps a copy of the page's own files and nothing else. Network first, so an update to
 // the site is picked up on the next start whenever online; the copy is only used when the
 // network fails. Boards live in IndexedDB, not here. pdf.js (vendor/pdfjs, 4.7 MB) is not in
-// SHELL: it is kept, like any file of the app's fetched here, once a PDF has been imported.
+// SHELL: it is kept, like any file of the app's fetched here, once a PDF has been imported, and
+// carried over to the next CACHE when this one is replaced.
 
 const CACHE = 'whiteboard-v15';
 const SHELL = [
@@ -59,15 +60,29 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(async (keys) => {
+    const cache = await caches.open(CACHE);
+    const vendor = new URL('vendor/', self.registration.scope).pathname;
+    for (const k of keys.filter((k) => k !== CACHE)) {
+      // what is kept only once used (pdf.js) is not fetched again by install: keep it offline
+      const old = await caches.open(k);
+      for (const req of await old.keys()) {
+        if (!new URL(req.url).pathname.startsWith(vendor) || await cache.match(req)) continue;
+        const res = await old.match(req);
+        if (res) await cache.put(req, res);
+      }
+      await caches.delete(k);
+    }
+  }).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // the update check (ui.js) asks the server what it serves now: kept, the new version.js
+  // would stand beside the old modules offline
+  if (req.cache === 'no-store') return;
   // only this app's own files: other pages of the same site are left alone
   const root = new URL('./', self.registration.scope);
   if (!url.pathname.startsWith(root.pathname)) return;
