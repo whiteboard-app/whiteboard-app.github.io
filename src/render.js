@@ -248,7 +248,16 @@ function textSVG(it, surface, macros, s) {
 }
 
 const PDF_TEXT_SCALE = 4; // a text box in a .pdf: four pixels a unit…
-const PDF_TEXT_SIDE = 8192; // …and no more than this a side
+const PDF_TEXT_SIDE = 8192; // …and no more than this a side…
+const PDF_TEXT_PIXELS = 4096 * 4096; // …nor in all: the most a canvas can hold on iOS
+
+/** The pixels a unit a text box of room `[w, h]` (textRoom) is drawn at for a .pdf. */
+export function pdfTextScale([w, h]) {
+  let s = Math.min(PDF_TEXT_SCALE, PDF_TEXT_SIDE / Math.max(w, h, 1), Math.sqrt(PDF_TEXT_PIXELS / Math.max(1, w * h)));
+  // the canvas is whole pixels, rounded up
+  while (Math.ceil(w * s) * Math.ceil(h * s) > PDF_TEXT_PIXELS) s *= 0.999;
+  return s;
+}
 
 /** The pixels of a canvas: {width, height, rgba}. */
 function pixelsOf(canvas) {
@@ -264,7 +273,7 @@ function pixelsOf(canvas) {
  */
 export async function textPixels(it, surface, macros) {
   const [w, h] = textRoom(it);
-  const s = Math.min(PDF_TEXT_SCALE, PDF_TEXT_SIDE / Math.max(w, h, 1));
+  const s = pdfTextScale([w, h]);
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(textSVG(it, surface, macros, s))}`;
   await img.decode();

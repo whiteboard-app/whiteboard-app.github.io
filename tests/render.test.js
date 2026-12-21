@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Renderer, textScale, pictureSize, pictureHalvings } from '../src/render.js';
-import { Board, makeImage, makeStroke, makeText, transformItem } from '../src/board.js';
+import { Renderer, textScale, pdfTextScale, pictureSize, pictureHalvings } from '../src/render.js';
+import { Board, makeImage, makeStroke, makeText, transformItem, textRoom } from '../src/board.js';
 
 const anything = () => new Proxy(() => {}, { get: (t, k) => (k in t ? t[k] : anything()), set: () => true, apply: () => anything() });
 const ctx = () => anything();
@@ -199,6 +199,16 @@ test('a text box\'s image is a power of two pixels a unit, never over 4096 a sid
   assert.equal(textScale(1, [10000, 10]), 0.25);
   for (const [scale, room] of [[1.5, [4014, 3960]], [3, [1264, 1010]], [64, [33, 20]], [0.7, [5000, 100]]]) {
     assert.ok(Math.max(...room) * textScale(scale, room) <= 4096, `${scale} ${room}`);
+  }
+});
+
+test('a text box in a .pdf is four pixels a unit, on a canvas iOS can hold', () => {
+  assert.equal(pdfTextScale(textRoom({ size: 24, w: 100, h: 30 })), 4);
+  for (const room of [textRoom({ size: 48, w: 900, h: 1250 }), [1151, 1267], [4097, 4097], [20000, 10], [8193, 3000], [1, 1e7]]) {
+    const s = pdfTextScale(room);
+    const [w, h] = room.map((v) => Math.ceil(v * s));
+    assert.ok(w * h <= 4096 * 4096 && w <= 8192 && h <= 8192 && s > 0, `${room}: ${w} × ${h}`);
+    assert.ok(w * h > 0.99 * Math.min(16 * room[0] * room[1], 4096 * 4096) || w >= 8191 || h >= 8191, `${room}: no smaller than it need be`);
   }
 });
 

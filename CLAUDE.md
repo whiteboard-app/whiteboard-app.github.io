@@ -232,7 +232,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `jpegInfo` finds it turned by Exif, CMYK or arithmetic-coded), else its pixels (decoded in
   render.js's `picturePixels`, at most 4096 a side) as RGB with an /SMask. Text boxes (and
   frames' names) are pictures too, drawn by the browser from `data:` URLs at 4 pixels a unit
-  (`textPixels`, `labelPixels`). With frames, `pdfPages` gives one page per slide in
+  (`textPixels`, `labelPixels`; fewer for a big box, `pdfTextScale`: a canvas iOS can hold,
+  4096² pixels at most). With frames, `pdfPages` gives one page per slide in
   `slides()` order, the frame's rectangle exactly (what is outside is cut off, frames not
   drawn), and the slides' names as bookmarks; else one page of `boardBox`. A board unit is
   0.75 pt (a CSS pixel), less on a page over 200 inches, more on one under 3 pt (a page too
