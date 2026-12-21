@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Renderer, textScale, pictureSize, pictureHalvings } from '../src/render.js';
-import { Board, makeImage, makeStroke, makeText } from '../src/board.js';
+import { Board, makeImage, makeStroke, makeText, transformItem } from '../src/board.js';
 
 const anything = () => new Proxy(() => {}, { get: (t, k) => (k in t ? t[k] : anything()), set: () => true, apply: () => anything() });
 const ctx = () => anything();
@@ -144,6 +144,50 @@ test('a text box at a new scale is drawn from its image at another until its own
   // not another surface's
   r.surface = 'blackboard';
   assert.equal(r.textImage(it, 1), null);
+});
+
+test('a text box moved, turned or scaled is drawn at once from the image it had', async () => {
+  waiting = [];
+  const it = makeText({ id: 't', x: 0, y: 0, text: 'Hello $x^2$', size: 24, color: '#000000', w: 100, h: 30 });
+  const r = renderer([it]);
+  r.textImage(it, 1);
+  decodeAll();
+  await settle();
+  const one = r.textImage(it, 1);
+  assert.ok(one);
+  const moved = transformItem(it, 1, 10, 0);
+  r.editor.board.commit([it], [moved]);
+  assert.equal(r.textImage(moved, 1), one, 'moved: the same look, the same image');
+  const turned = transformItem(moved, 1, 0, 0, 30);
+  assert.equal(r.textImage(turned, 1), one, 'turned');
+  assert.equal(waiting.length, 0, 'nothing drawn again');
+  // scaled: drawn again, the old one stretched meanwhile
+  const big = transformItem(turned, 1.5, 0, 0);
+  assert.equal(r.textImage(big, 1), one);
+  assert.equal(waiting.length, 1);
+  decodeAll();
+  await settle();
+  assert.ok(r.textImage(big, 1) && r.textImage(big, 1) !== one);
+  // other text: not another's image
+  assert.equal(r.textImage({ ...big, text: 'Bye' }, 1), null);
+});
+
+test('text boxes\' images are kept within a budget, those just drawn besides', async () => {
+  waiting = [];
+  // far off the screen: drawn by no tile
+  const items = Array.from({ length: 12 }, (_, k) => makeText({ x: 1e6, y: k * 2000, text: `box ${k}`, size: 24, color: '#000000', w: 900, h: 900 }));
+  const r = renderer(items);
+  for (const it of items) r.textImage(it, 4);
+  decodeAll();
+  await settle();
+  // kept through the frame that draws them, then trimmed
+  r.draw();
+  r.draw();
+  assert.ok(r.textBytes <= 128 * 2 ** 20, `${r.textBytes / 2 ** 20} MiB kept`);
+  assert.ok(r.texts.size < items.length);
+  assert.equal(r.textBytes, [...r.texts.values()].reduce((a, m) => a + m.bytes, 0));
+  // the last drawn are those kept
+  assert.ok(r.textImage(items.at(-1), 4));
 });
 
 test('a text box\'s image is a power of two pixels a unit, never over 4096 a side', () => {

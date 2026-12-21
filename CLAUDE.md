@@ -95,7 +95,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
   same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
   zoom level (`textScale`: at most 4096 px a side); until it is, the image for the nearest
-  level stands in. Their size is measured in the DOM (`textlayer.js`) when they are edited.
+  level stands in. The images are kept by look (`textLook`: text, colour, size, room, macros
+  used), not by item, so a box moved, turned or restacked is drawn from them at once (a scaled
+  one, from its old look's until its own is drawn); `TEXT_BYTES` at most, the least recently
+  drawn let go first. Their size is measured in the DOM (`textlayer.js`) when they are edited.
   Pictures are decoded no bigger than they are drawn (halved by powers of two,
   `pictureHalvings`, from the size `pictureSize` reads in their first bytes), and those
   decoded kept to `PICTURE_BYTES`, the least recently drawn let go first.
