@@ -15,8 +15,9 @@
 // Items are drawn in drawOrder (board.js): as stacked, highlighter under ink. Text boxes are
 // drawn as pictures too: each is an SVG whose <foreignObject> holds its HTML and MathML (the
 // same markup as in the exported file), which the browser draws as an image — once per zoom
-// level, kept, under the board's LaTeX macros the box uses (math.js's macrosUsed): a changed
-// definition draws again only the boxes that use it.
+// level, kept by its look (text, colour, size, and the board's LaTeX macros the box uses:
+// math.js's macrosUsed), so that a box moved keeps its image, and a changed definition draws
+// again only the boxes that use it.
 //
 // Browser only (canvas); the geometry it draws is tested in geometry.test.js, what it keeps
 // in render.test.js (with the browser stood in for).
@@ -39,6 +40,7 @@ const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next fra
 /** how much of the desk's colour covers what lies off the pages of a board of pages */
 const OFF_PAGE_VEIL = 0.75;
 const PICTURE_BYTES = 256 * 2 ** 20; // decoded pictures kept, besides those just drawn
+const TEXT_BYTES = 128 * 2 ** 20; // text boxes' images kept, besides those just drawn
 
 /** @typedef {import('./board.js').Item} Item */
 
@@ -60,7 +62,6 @@ function hexAlpha(hex, a) {
 // Below this many device pixels per world unit, strokes are drawn as plain polylines.
 const DETAIL_SCALE = 0.35;
 const simpleCache = new WeakMap();
-const textCache = new WeakMap();
 const thumbTextCache = new WeakMap();
 const usesCache = new WeakMap();
 
@@ -91,13 +92,25 @@ function labelText(ctx, name, room, zoom) {
 
 /** What of `macros` text box `it` uses (macrosUsed), kept for the last macros asked about. */
 function usesOf(it, macros) {
+  return textLook(it, macros).uses;
+}
+
+/**
+ * What decides how text box `it` looks with `macros` (its place, turn and z do not): `look`,
+ * and `kin`, the same but for its size (a box scaled looks as it did, bigger or smaller).
+ * @returns {{uses: string, look: string, kin: string}}
+ */
+function textLook(it, macros) {
   const hit = usesCache.get(it);
-  if (hit?.macros === macros) return hit.uses;
+  if (hit?.macros === macros) return hit;
   let uses = '';
   // macrosUsed does not throw; but should anything, one box must not stop the board's drawing
   try { uses = macrosUsed(it.text, macros); } catch { /* drawn as it is */ }
-  usesCache.set(it, { macros, uses });
-  return uses;
+  const kin = JSON.stringify([it.text, it.color, uses]);
+  const look = JSON.stringify([it.text, it.color, uses, it.size, it.w, it.h]);
+  const out = { macros, uses, look, kin };
+  usesCache.set(it, out);
+  return out;
 }
 /**
  * The item as a plain polyline for drawing at `scale`, kept for the power of two at or above
@@ -323,6 +336,16 @@ export class Renderer {
      */
     this.bitmaps = new Map();
     this.bitmapBytes = 0;
+    /**
+     * text boxes' images, least recently drawn first, by look (textLook), not by item: a box
+     * moved, turned or restacked is a new item that looks the same, drawn at once from them.
+     * look → {images: `${surface}:${scale}` → {img (null while it is drawn), surface, s, bytes},
+     * bytes, used: the last frame that drew it}; TEXT_BYTES at most, besides those just drawn
+     */
+    this.texts = new Map();
+    this.textBytes = 0;
+    /** text box id → its look last drawn, which stands in while the box scaled is drawn again */
+    this.textLooks = new Map();
     /** `loadAsset` (set by ui.js) fetches a picture's bytes */
     /** @type {(id: string) => Promise<Blob|undefined>} */
     this.loadAsset = async () => undefined;
@@ -457,6 +480,8 @@ export class Renderer {
     this.bitmaps.clear();
     this.bitmapBytes = 0;
     this.pictures.clear();
+    // text images are kept by look (another board may have the same), but not by id
+    this.textLooks.clear();
   }
 
   /** A picture just made: no need to load it. */
@@ -494,29 +519,76 @@ export class Renderer {
    * tiles are drawn again once it is drawn).
    */
   textImage(it, scale) {
-    const s = textScale(scale, textRoom(it));
-    const m = textEntries(textCache, it, this.macros);
+    const room = textRoom(it);
+    const s = textScale(scale, room);
+    const { look, kin } = textLook(it, this.macros);
+    let m = this.texts.get(look);
+    if (m) this.texts.delete(look);
+    else m = { images: new Map(), bytes: 0, used: 0 };
+    this.texts.set(look, m);
+    m.used = this.frame;
     const key = `${this.surface}:${s}`;
-    const hit = m.get(key);
-    if (hit?.img) return hit.img;
+    const hit = m.images.get(key);
+    if (hit?.img) { this.textLooks.set(it.id, { look, kin }); return hit.img; }
     if (!hit) {
-      const entry = { img: null, surface: this.surface, s };
-      m.set(key, entry);
+      const entry = { img: null, surface: this.surface, s, bytes: 0 };
+      m.images.set(key, entry);
       const svg = textSVG(it, this.surface, this.macros, s);
       const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
       const img = new Image();
       img.src = url;
       img.decode()
-        .then(() => { entry.img = img; this.invalidate(it.bbox); })
+        .then(() => {
+          entry.img = img;
+          if (this.texts.get(look) === m) {
+            entry.bytes = Math.ceil(room[0] * s) * Math.ceil(room[1] * s) * 4;
+            m.bytes += entry.bytes;
+            this.textBytes += entry.bytes;
+            // kept through the frame that draws it
+            m.used = this.frame + 1;
+          }
+          this.#redrawText(look, it);
+        })
         .catch((err) => console.warn('text box not drawn:', err))
         .finally(() => URL.revokeObjectURL(url));
     }
-    // meanwhile, the one drawn for the nearest scale, if any (blurrier or sharper, but there)
+    // meanwhile, the one drawn for the nearest scale, if any (blurrier or sharper, but there);
+    // else, for a box just scaled, the one it was drawn with before
+    const near = this.#nearText(m, s);
+    if (near) { this.textLooks.set(it.id, { look, kin }); return near; }
+    const was = this.textLooks.get(it.id);
+    if (was && was.look !== look && was.kin === kin) {
+      const old = this.texts.get(was.look);
+      if (old) { old.used = this.frame; return this.#nearText(old, s); }
+    }
+    return null;
+  }
+
+  /** Of text images `m` (this.texts), the one on this surface drawn for the scale nearest `s`. */
+  #nearText(m, s) {
     let near = null;
-    for (const e of m.values()) {
+    for (const e of m.images.values()) {
       if (e.img && e.surface === this.surface && (!near || Math.abs(Math.log2(e.s / s)) < Math.abs(Math.log2(near.s / s)))) near = e;
     }
     return near?.img ?? null;
+  }
+
+  /** Draw again the text boxes that look `look` (and `it`, which asked for it). */
+  #redrawText(look, it) {
+    this.invalidate(it.bbox);
+    for (const o of this.editor.board.items.values()) {
+      if (o.kind === 'text' && o !== it && textLook(o, this.macros).look === look) this.invalidate(o.bbox);
+    }
+  }
+
+  /** Let go of the least recently drawn text images beyond TEXT_BYTES (they are drawn again when needed). */
+  #trimTexts() {
+    for (const [look, m] of this.texts) {
+      if (this.textBytes <= TEXT_BYTES) break;
+      if (m.used >= this.frame) continue; // just drawn
+      this.textBytes -= m.bytes;
+      this.texts.delete(look);
+    }
   }
 
   /**
@@ -815,6 +887,7 @@ export class Renderer {
     this.#drawLive(c.zoom);
     if (this.editor.pruneLasers(performance.now())) more = true;
     this.#trimBitmaps();
+    this.#trimTexts();
     if (more) this.request();
   }
 
