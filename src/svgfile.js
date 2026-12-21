@@ -8,11 +8,11 @@
 //
 // Pure, tested headless.
 
-import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
+import { strokeRuns, union, inflate, TOOLS, MAX_STROKE_POINTS } from './geometry.js';
 import { makeStroke, makeText, textRoom, makeImage, makeFrame, makePages, makeItem, plain, drawOrder, MAX_STROKE_SIZE, MAX_TEXT_SIZE, MAX_TEXT, MAX_FRAME_SIZE, MAX_FRAME_NAME, MAX_Z } from './board.js';
 import { parseRich, toXML, esc, collectMacros } from './math.js';
 import { SURFACES, lookOf, inkOn, highlightSplit } from './surface.js';
-import { MAX_PAGES, notebookOf, pageRects } from './pages.js';
+import { MAX_PAGES, MIN_PAGE_SIZE, notebookOf, pageRects } from './pages.js';
 
 export const FORMAT = 'whiteboard';
 export const VERSION = 2;
@@ -30,7 +30,7 @@ export const FRAME_LABEL = 14;
 export const FRAME_LABEL_GAP = 5;
 
 const MAX_ITEMS = 200000;
-const MAX_POINTS = 3 * 100000;
+const MAX_POINTS = 3 * MAX_STROKE_POINTS;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ASSET = /^[0-9a-f]{64}$/;
 
@@ -177,7 +177,8 @@ export function readItem(raw, z) {
   }
   if (kind === 'pages') {
     const { x, y, w, h, n } = raw;
-    if (!finite(x) || !finite(y) || !(w > 0 && w <= MAX_FRAME_SIZE) || !(h > 0 && h <= MAX_FRAME_SIZE)) return null;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h)) return null;
+    if (!(w >= MIN_PAGE_SIZE && w <= MAX_FRAME_SIZE) || !(h >= MIN_PAGE_SIZE && h <= MAX_FRAME_SIZE)) return null;
     if (!Number.isInteger(n) || n < 1 || n > MAX_PAGES) return null;
     return makePages({ x, y, w, h, n, z });
   }
@@ -269,6 +270,7 @@ export function fromSVG(text, { keep = false } = {}) {
   const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 200) : 'Imported board';
   const background = BACKGROUNDS.includes(data.background) ? data.background : 'none';
   const surface = SURFACES.includes(data.surface) ? data.surface : 'paper';
-  const usedAssets = new Map([...assets].filter(([id]) => items.some((it) => it.kind === 'image' && it.asset === id)));
+  const used = new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset));
+  const usedAssets = new Map([...assets].filter(([id]) => used.has(id)));
   return { name, background, surface, items, assets: usedAssets, skipped: (Array.isArray(data.items) ? data.items.length : 0) - items.length };
 }

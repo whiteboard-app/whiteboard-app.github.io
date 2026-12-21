@@ -199,11 +199,50 @@ export function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
   );
 }
 
+/** the most points a stroke may have (readItem takes no more) */
+export const MAX_STROKE_POINTS = 100000;
+
+/**
+ * The part [t0, t1] of the segment a–b (a + t·(b − a), t in 0..1) that lies within d of the
+ * segment c–e, or null if none does. Within d of c–e is a convex shape (a rectangle and two
+ * discs), so the part is one interval: the widest of what each piece gives.
+ */
+export function nearPart(ax, ay, bx, by, cx, cy, ex, ey, d) {
+  const ux = bx - ax, uy = by - ay;
+  const uu = ux * ux + uy * uy;
+  if (uu === 0) return null;
+  let lo = Infinity, hi = -Infinity;
+  const take = (t0, t1) => { if (t0 <= t1) { lo = Math.min(lo, t0); hi = Math.max(hi, t1); } };
+  for (const [px, py] of [[cx, cy], [ex, ey]]) {
+    // |a + t·u − p|² ≤ d²
+    const wx = ax - px, wy = ay - py;
+    const b = (ux * wx + uy * wy) / uu, c = (wx * wx + wy * wy - d * d) / uu;
+    const disc = b * b - c;
+    if (disc >= 0) take(-b - Math.sqrt(disc), -b + Math.sqrt(disc));
+  }
+  const L = Math.hypot(ex - cx, ey - cy);
+  if (L > 0) {
+    // along c–e within 0..L, across it within ±d: each a linear bound on t
+    const fx = (ex - cx) / L, fy = (ey - cy) / L;
+    let t0 = -Infinity, t1 = Infinity;
+    for (const [o, s, min, max] of [[(ax - cx) * fx + (ay - cy) * fy, ux * fx + uy * fy, 0, L], [(ax - cx) * -fy + (ay - cy) * fx, ux * -fy + uy * fx, -d, d]]) {
+      if (s === 0) { if (o < min || o > max) t0 = Infinity; continue; }
+      const p = (min - o) / s, q = (max - o) / s;
+      t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
+    }
+    take(t0, t1);
+  }
+  lo = Math.max(lo, 0); hi = Math.min(hi, 1);
+  return lo <= hi ? [lo, hi] : null;
+}
+
 /**
  * The partial eraser: what is left of a stroke after an eraser of radius r swept from
  * (x0, y0) to (x1, y1). null when it did not touch the stroke; otherwise the pieces left, as
  * point lists (none when it took everything). Where the eraser passes, the stroke is first
- * cut into short steps, so that the cut follows the eraser's edge.
+ * cut into short steps, so that the cut follows the eraser's edge: only the part of a
+ * segment near the sweep (a long segment gains points only where it passes), at most
+ * `MAX_STROKE_POINTS` in all; a piece longer than a stroke may be is cut in two.
  * @returns {number[][] | null}
  */
 export function eraseStroke(item, x0, y0, x1, y1, r) {
@@ -214,16 +253,24 @@ export function eraseStroke(item, x0, y0, x1, y1, r) {
   const half = (p) => widthAt(tool, size, p) / 2;
   const maxHalf = widthAt(tool, size, 1) / 2;
   const step = Math.max(Math.min(r, maxHalf * 2) / 3, 0.05);
+  let room = MAX_STROKE_POINTS;
   const dense = [];
   for (let i = 0; i < n; i++) {
     const ax = pts[3 * i], ay = pts[3 * i + 1], ap = pts[3 * i + 2];
     dense.push(ax, ay, ap);
     if (i === n - 1) break;
     const bx = pts[3 * i + 3], by = pts[3 * i + 4], bp = pts[3 * i + 5];
-    if (segmentDistance(ax, ay, bx, by, x0, y0, x1, y1) > r + maxHalf) continue;
-    const k = Math.min(2000, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
-    for (let j = 1; j < k; j++) {
-      const t = j / k;
+    if (room <= 0) continue;
+    const near = nearPart(ax, ay, bx, by, x0, y0, x1, y1, r + maxHalf);
+    if (!near) continue;
+    // a step more on each side, so that the points either side of the cut are outside it
+    const len = Math.hypot(bx - ax, by - ay);
+    const t0 = Math.max(0, near[0] - step / len), t1 = Math.min(1, near[1] + step / len);
+    const k = Math.min(2000, room, Math.ceil((t1 - t0) * len / step));
+    for (let j = 0; j <= k; j++) {
+      const t = t0 + (t1 - t0) * j / k;
+      if (!(t > 0 && t < 1)) continue;
+      if (room-- <= 0) break;
       dense.push(Math.round((ax + (bx - ax) * t) * 100) / 100, Math.round((ay + (by - ay) * t) * 100) / 100, Math.round((ap + (bp - ap) * t) * 100) / 100);
     }
   }
@@ -236,7 +283,11 @@ export function eraseStroke(item, x0, y0, x1, y1, r) {
       erased = true;
       if (cur.length) pieces.push(cur);
       cur = [];
-    } else cur.push(dense[i], dense[i + 1], dense[i + 2]);
+    } else {
+      // a piece too long for a stroke goes on as another, from where it ends
+      if (cur.length === 3 * MAX_STROKE_POINTS) { pieces.push(cur); cur = cur.slice(-3); }
+      cur.push(dense[i], dense[i + 1], dense[i + 2]);
+    }
   }
   if (cur.length) pieces.push(cur);
   if (!erased) return null;

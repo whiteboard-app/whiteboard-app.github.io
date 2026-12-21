@@ -17,11 +17,17 @@ import { readItem } from './svgfile.js';
 export const cmp = (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
 
 const ID = /^[a-z0-9]{1,40}$/;
-// Counters stay far below 2^53, so that the next stamp is always a safe integer; and a stamp
-// from elsewhere may be at most AHEAD past this browser's clock (no browser makes that many
-// changes), so that one peer cannot use the counters up and stop everyone's changes.
+// Counters stay far below 2^53, so that the next stamp is always a safe integer. A counter is
+// at most the number of changes ever made to the board, by anyone, so a stamp from elsewhere
+// is honestly ahead of what this browser knew when it opened the board by no more than the
+// changes made since that it has not seen: fewer than AHEAD (4 billion), even for a peer back
+// from a long time offline. So stamps from elsewhere may take the clock at most AHEAD past
+// where this browser's own knowledge put it (`#ceiling`), however many there are and however
+// they come (one entry after another, in many messages): one peer cannot use the counters up
+// and stop everyone's changes. Opened again, the board starts from what was kept, so a hostile
+// peer gains at most AHEAD a visit: 2^20 visits from MAX_CLOCK.
 const MAX_CLOCK = 2 ** 52;
-const AHEAD = 2 ** 32;
+export const AHEAD = 2 ** 32;
 /** A well-formed version stamp. */
 export const validVersion = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && v[0] >= 0 && v[0] <= MAX_CLOCK && typeof v[1] === 'string' && v[1].length <= 40;
 
@@ -42,13 +48,28 @@ export class Replica {
     this.versions = versions;
     this.tombs = tombs;
     this.clock = 0;
+    this.#ceiling = AHEAD;
     for (const v of [...versions.values(), ...tombs.values()]) this.see(v);
   }
 
-  see(v) { if (validVersion(v) && v[0] > this.clock) this.clock = v[0]; }
+  /** the most a stamp from elsewhere may be */
+  #ceiling;
+
+  /** A stamp kept here (or made here): the clock goes past it. */
+  see(v) {
+    if (!validVersion(v) || v[0] <= this.clock) return;
+    this.clock = v[0];
+    this.#ceiling = Math.max(this.#ceiling, this.clock + AHEAD);
+  }
+  /** A stamp from elsewhere, once `accepts` took it: the clock goes past it, the ceiling stays. */
+  take(v) { if (this.accepts(v) && v[0] > this.clock) this.clock = v[0]; }
   /** May a stamp from elsewhere be taken: well-formed, and not absurdly far ahead? */
-  accepts(v) { return validVersion(v) && v[0] <= this.clock + AHEAD; }
-  tick() { return /** @type {Version} */ ([++this.clock, this.peer]); }
+  accepts(v) { return validVersion(v) && v[0] <= this.#ceiling; }
+  tick() {
+    // a change made here: those who see it may go one further
+    this.#ceiling = Math.min(MAX_CLOCK, this.#ceiling + 1);
+    return /** @type {Version} */ ([++this.clock, this.peer]);
+  }
   version(id) { return this.versions.get(id) ?? this.tombs.get(id) ?? null; }
 
   /**
@@ -89,14 +110,14 @@ export class Replica {
       const cur = this.version(e.id);
       if (cur && cmp(e.v, cur) <= 0) continue;
       if (e.item === null) {
-        this.see(e.v);
+        this.take(e.v);
         this.versions.delete(e.id);
         this.tombs.set(e.id, e.v);
         removed.push(e.id);
       } else {
         const it = checkItem(e.item, e.id);
         if (!it) continue;
-        this.see(e.v);
+        this.take(e.v);
         this.tombs.delete(e.id);
         this.versions.set(e.id, e.v);
         added.push(it);

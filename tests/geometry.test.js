@@ -140,6 +140,35 @@ test('the partial eraser: untouched, cut, taken whole', async () => {
   assert.ok(!itemInLasso({ kind: 'image', bbox: [8, 8, 30, 30] }, sq));
 });
 
+test('the partial eraser adds points only near where it passes, and never more than a stroke may have', async () => {
+  const { eraseStroke, nearPart, MAX_STROKE_POINTS } = await import('../src/geometry.js');
+  assert.deepEqual(nearPart(0, 0, 100, 0, 50, -10, 50, 10, 5), [0.45, 0.55]);
+  assert.deepEqual(nearPart(0, 0, 100, 0, 200, 0, 300, 0, 50), null);
+  assert.deepEqual(nearPart(0, 0, 100, 0, 30, 3, 30, 3, 5).map((t) => Math.round(t * 1e9) / 1e9), [0.26, 0.34], 'an eraser that did not move: a disc');
+  // long segments, each crossing the eraser: a zigzag 8000 wide
+  const n = 1000, pts = [];
+  for (let i = 0; i < n; i++) pts.push(i % 2 ? 8000 : 0, i * 0.01, 0.5);
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2.5, pts });
+  const pieces = eraseStroke(s, 4000, -10, 4000, n * 0.01 + 10, 12);
+  assert.equal(pieces.length, n, 'cut on every segment');
+  assert.ok(pieces.reduce((a, p) => a + p.length / 3, 0) < 10 * n, 'a few points a segment, not thousands');
+  for (const p of pieces.slice(1, -1)) assert.ok(Math.abs(p[0] - 4000) < 20 && Math.abs(p[p.length - 3] - 4000) < 20, 'cut at the eraser');
+  // as many points as a stroke may have, every segment crossed: no more points than that come
+  const many = [];
+  for (let i = 0; i < MAX_STROKE_POINTS; i++) many.push(i % 2 ? 100 : 0, i * 0.001, 0.5);
+  const left = eraseStroke(makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: many }), 50, -10, 50, 110, 3);
+  assert.ok(left.reduce((a, p) => a + p.length / 3, 0) <= 2 * MAX_STROKE_POINTS);
+  // as many points as a stroke may have, cut near its end: what is left is too long for one stroke, so two
+  const line = [];
+  for (let i = 0; i < MAX_STROKE_POINTS; i++) line.push(i, 0, 0.5);
+  line[line.length - 3] += 1000;
+  const end = line[line.length - 3];
+  const two = eraseStroke(makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: line }), end - 500, -10, end - 500, 10, 3);
+  assert.ok(two.every((p) => p.length / 3 <= MAX_STROKE_POINTS), String(two.map((p) => p.length / 3)));
+  assert.equal(two.length, 3, 'two before the cut, one after');
+  assert.deepEqual(two[1].slice(0, 3), two[0].slice(-3), 'the second goes on from where the first ends');
+});
+
 test('a picture of a big board is made small enough for any browser (iOS: 4096 × 4096 pixels)', () => {
   const MAX = 4096 * 4096;
   for (const [w, h, s] of [[4064, 3064, 2], [1464, 1464, 3], [2100, 2100, 2], [100000, 50, 2], [3, 3, 2]]) {
