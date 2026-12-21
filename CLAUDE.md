@@ -236,7 +236,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   long and thin for both is stretched). A selection is always one page.
 - *slides as .html* is `slideshow.js` (`slideshowHTML`, pure): one HTML5 file, each slide
   (`pdfPages`, `drawnOn`: the same choices as the .pdf) an inline <svg> of its frame's
-  rectangle, clipped to it, made of `itemSVG` (svgfile.js), the very elements `toSVG` writes,
+  rectangle, clipped to it, made of `itemSVG` (svgfile.js), the very elements `toSVG` writes
+  (the ids it makes prefixed by the slide's, `s2-`, as an item may be on two slides),
   escaped the same way: an HTML parser reads them as the XML would be read (foreignObject's
   XHTML and MathML included; `toXML` writes no tag HTML would break out on). Pictures once,
   in a hidden <svg>'s <defs>, `<use>`d by every slide. The file runs only its own script,

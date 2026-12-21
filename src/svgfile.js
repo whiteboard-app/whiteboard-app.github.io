@@ -64,9 +64,10 @@ export const assetSVG = (id, url) => `<image id="asset-${xml(id)}" width="1" hei
 /**
  * An item as SVG elements, as the board draws it on `surface`: its pictures (`assets`:
  * which are in <defs>) by reference, its text with the board's `macros`. Everything from
- * the item is escaped. @returns {string[]}
+ * the item is escaped. `prefix` goes before the ids it makes, which must be unique in a
+ * document that draws the item more than once (the slides' .html). @returns {string[]}
  */
-export function itemSVG(it, surface, assets, macros, split = null) {
+export function itemSVG(it, surface, assets, macros, split = null, prefix = '') {
   const look = lookOf(surface);
   if (it.kind === 'frame') {
     // a slide: a thin outline, its name above it
@@ -92,7 +93,7 @@ export function itemSVG(it, surface, assets, macros, split = null) {
   if (!hl || !split) return [stroke(look.blend)];
   // over the pictures under it multiplied, as on paper; elsewhere as the surface has it, cut
   // out of each picture in turn (a clip path's own clip-path: the two are intersected)
-  const id = `hl-${xml(it.id)}`;
+  const id = `${prefix}hl-${xml(it.id)}`;
   const quad = (q) => `M${q.map((v, i) => num(v) + (i % 2 ? ' ' : ',')).join('').trim()}Z`;
   const [x0, y0, x1, y1] = split.box;
   const box = `M${num(x0)},${num(y0)} ${num(x1)},${num(y0)} ${num(x1)},${num(y1)} ${num(x0)},${num(y1)}Z`;

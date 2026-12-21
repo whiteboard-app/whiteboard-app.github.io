@@ -186,7 +186,8 @@ export async function slideshowHTML(items, { name = 'Whiteboard', surface = 'pap
       `<g clip-path="url(#clip-${k + 1})">`,
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`,
     );
-    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, shown[k], surface)));
+    // an item on two slides is drawn twice: its ids (a highlighter's clip paths) per slide
+    for (const it of shown[k]) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, shown[k], surface), `s${k + 1}-`));
     out.push('</g>', '</svg>', '</section>');
   });
   out.push(
