@@ -212,6 +212,20 @@ test('hostile files are read in linear time', () => {
   assert.equal(fromSVG(`<svg><metadata id="other"/>${meta.replace('"items":[]', '"items":[],"name":"B"')}</svg>`).name, 'B');
 });
 
+test('many pictures no item uses cost no more than reading them (not a look over the items each)', () => {
+  const N = 20000, A = 40000;
+  const raw = Array.from({ length: N }, (_, i) => ({ kind: 'stroke', tool: 'pen', color: '#000000', size: 2, pts: [i, 0, 0.5] }));
+  let imgs = '';
+  for (let i = 0; i < A; i++) imgs += `<image id="asset-${i.toString(16).padStart(64, '0')}" href="data:image/png;base64,AAAA"/>`;
+  const text = `<svg xmlns="http://www.w3.org/2000/svg"><metadata id="whiteboard"><![CDATA[${JSON.stringify({ format: 'whiteboard', version: 1, items: raw })}]]></metadata><defs>${imgs}</defs></svg>`;
+  const t = Date.now();
+  const back = fromSVG(text);
+  const ms = Date.now() - t;
+  assert.ok(ms < 1500, `${ms} ms`);
+  assert.equal(back.items.length, N);
+  assert.equal(back.assets.size, 0, 'unused pictures are left out');
+});
+
 test('on the blackboard, a highlighter over a picture is drawn twice: multiplied over it, screened elsewhere', () => {
   const page = makeImage({ x: 0, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: 1 });
   const hl = makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [50, 50, 0.5, 150, 50, 0.5], z: 2 });

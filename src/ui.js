@@ -5,7 +5,7 @@ import { Board, makeItem, makeText, makePages, plain, newId, changeBounds, MAX_T
 import { PAGE_FORMATS, MAX_PAGES as MAX_NOTEBOOK_PAGES, NOTEBOOK_GAP, pagesAround, fitPage, notebookOf, pageRect, pagesOf } from './pages.js';
 import { collectMacros, sameMacros, macrosUsed, definingBoxes } from './math.js';
 import { Editor, followEdit, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES, LASER_POINTS } from './editor.js';
-import { Renderer, rasterize, textPixels, labelPixels, picturePixels } from './render.js';
+import { Renderer, rasterize, textPixels, labelPixels, picturePixels, pictureFits, blobPictureSize } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, readAssets, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { boardPDF, pdfPages, shownOn, pdfImage, jpegInfo } from './pdf.js';
@@ -1206,7 +1206,7 @@ function takeTitle([name, v]) {
   if (!meta || !replica.accepts(v) || cmp(v, meta.nameV ?? [0, '']) <= 0) return;
   meta.name = name;
   meta.nameV = v;
-  replica.see(v);
+  replica.take(v);
   store.putBoard({ ...meta }).catch(saveFailed);
   showMeta();
 }
@@ -1551,19 +1551,22 @@ const dataURL = (blob) => new Promise((resolve, reject) => {
 /** The board's name, background and surface, as a file keeps them. */
 const boardLook = () => ({ name: meta.name, background: renderer.background, surface: surfaceOf() });
 
-/** The pictures among `items` that are here, as data: URLs: asset id → URL. */
-async function assetURLs(items) {
+/**
+ * The pictures among `items` that are here, as data: URLs: asset id → URL. `drawn`: for an
+ * .svg drawn here (.png), so without those too big to decode (pictureFits).
+ */
+async function assetURLs(items, { drawn = false } = {}) {
   const assets = new Map();
   for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) {
     const blob = await store.getAsset(id);
-    if (blob) assets.set(id, await dataURL(blob));
+    if (blob && (!drawn || pictureFits(await blobPictureSize(blob)))) assets.set(id, await dataURL(blob));
   }
   return assets;
 }
 
 /** The board as an .svg document, its pictures inside; `look`: as it was when `items` were taken. */
-async function boardSVG(items, look = boardLook()) {
-  return toSVG(items, look, await assetURLs(items), macros);
+async function boardSVG(items, look = boardLook(), opts = {}) {
+  return toSVG(items, look, await assetURLs(items, opts), macros);
 }
 
 /** The pictures among `items` whose bytes this browser does not have (yet). */
@@ -1626,7 +1629,9 @@ async function pdfOf(items, name, bySlide) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const info = jpegInfo(bytes);
     const jpeg = info && Math.max(info.width, info.height) <= MAX_SIDE ? await pdfImage({ jpeg: bytes }) : null;
-    images.set(id, jpeg ?? await pdfImage(await picturePixels(blob, MAX_SIDE)));
+    // one too big to decode is left out, as a missing one
+    const pixels = jpeg ? null : await picturePixels(blob, MAX_SIDE);
+    if (jpeg || pixels) images.set(id, jpeg ?? await pdfImage(pixels));
   }
   for (const it of shown) {
     if (it.kind === 'text') texts.set(it.id, await pdfImage(await textPixels(it, surface, macros)));
@@ -1665,7 +1670,7 @@ async function exportAs(kind, selection = false) {
       download(new Blob([await boardSVG(all, { ...boardLook(), name })], { type: 'image/svg+xml' }), fileName(name));
       return;
     }
-    const svg = await boardSVG(items, { ...boardLook(), name });
+    const svg = await boardSVG(items, { ...boardLook(), name }, { drawn: true });
     download(await pngOf((await pictureOf(items, svg, 2)).canvas), fileName(name, 'png'));
   } catch (err) {
     toast(pictureError(err, `a .${kind}`), 8000);
@@ -1724,7 +1729,7 @@ function copyPicture() {
   // within the click or key that asked for it
   const png = (async () => {
     await warnMissing(items, 'the picture');
-    const svg = await boardSVG(items, { ...boardLook(), name: selectionName(meta.name) });
+    const svg = await boardSVG(items, { ...boardLook(), name: selectionName(meta.name) }, { drawn: true });
     return pngOf((await pictureOf(items, svg, 2)).canvas);
   })();
   let made = null;

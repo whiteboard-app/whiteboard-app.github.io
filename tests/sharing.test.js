@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newSecrets, linkKey, passwordKey, passwordCheck, signingKey, verifyingKey, encrypt, decrypt, sign, verify, b64u, unb64u, exportKey } from '../src/crypto.js';
 import { parseHash, shareHash } from '../src/nav.js';
-import { Replica, cmp, checkItem } from '../src/sync.js';
+import { Replica, cmp, checkItem, AHEAD } from '../src/sync.js';
 import { Session } from '../src/session.js';
 import { Board, makeStroke, makeText, makeItem, plain, MAX_Z } from '../src/board.js';
 import { Editor } from '../src/editor.js';
@@ -421,6 +421,25 @@ test('version stamps: none absurdly far ahead, so the clock cannot be used up; t
   send(['Evil', [1e300, '']]); send(['Evil', ['9e99', '']]); send(['Fine', [3, 'b']]);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(titles, [['Fine', [3, 'b']]]);
+});
+
+test('stamps from elsewhere take the clock at most AHEAD past what was known here, one after another or not', () => {
+  // each entry AHEAD past the one before, in one batch and in many
+  const r = new Replica('me');
+  r.remote(Array.from({ length: 64 }, (_, k) => ({ id: 'z' + k, v: [(k + 1) * AHEAD, 'x'], item: null })));
+  for (let k = 64; k < 128; k++) r.remote([{ id: 'z' + k, v: [(k + 1) * AHEAD, 'x'], item: null }]);
+  r.take([AHEAD + 1, 'x']);
+  assert.equal(r.clock, AHEAD, 'only the first came in');
+  assert.equal(r.tombs.size, 1);
+  assert.ok(r.accepts([AHEAD + 1, 'x']) === false && r.accepts([AHEAD, 'y']));
+  // a change made here lets the others go one further
+  assert.deepEqual(r.tick(), [AHEAD + 1, 'me']);
+  assert.ok(r.accepts([AHEAD + 1, 'x']) && !r.accepts([AHEAD + 2, 'x']));
+  // an honest peer far ahead (a long time offline) is taken; what is kept moves the ceiling on
+  const s = new Replica('s', { tombs: new Map([['a', [5000, 'q']]]) });
+  assert.equal(s.remote([{ id: 'b', v: [5000 + AHEAD, 'p'], item: null }]).removed.length, 1);
+  const again = new Replica('s', { tombs: s.tombs });
+  assert.ok(again.accepts([5000 + 2 * AHEAD, 'p']), 'opened again, from what was kept');
 });
 
 test('pieces: none longer than a piece, only a few frames at a time, and none kept for long', async () => {
