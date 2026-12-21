@@ -61,6 +61,7 @@ const NAME = 'whiteboard:name';
 const COLOR = 'whiteboard:color'; // the colour chosen to be known by (people.js)
 const SHARED = 'whiteboard:shared'; // [board id, when]: its share changed in another tab
 const LINKED = 'whiteboard:linked'; // [board id, when]: its link to GitHub changed in another tab
+const LOOK = 'whiteboard:look'; // [board id, when]: its name, surface or background changed in another tab
 const DELETED = 'whiteboard:deleted'; // [board id, when]: another tab deleted it
 const SWEPT = 'whiteboard:swept'; // when the pictures no board uses were last swept (assets.js)
 /** @type {Replica} */ let replica = new Replica(PEER);
@@ -176,8 +177,9 @@ async function flush() {
   m.camera = { ...editor.camera };
   try { await store.saveChange({ ...m }, removed, records); libSyncAfterSave(); } catch (err) {
     saveFailed(err);
-    // not saved: the next save tries again, unless newer changes (or another board) came meanwhile
-    if (meta === m) for (const [id, it] of batch) if (!dirty.has(id)) dirty.set(id, it);
+    // not saved: the next save tries again, with each item as it is now (a later save may have
+    // written a newer one under the newest stamp, which this old one must not then overwrite)
+    if (meta === m) for (const id of batch.keys()) if (!dirty.has(id)) dirty.set(id, editor.board.items.get(id) ?? null);
   }
   if (meta === m && meta.github) updateGitHub();
 }
@@ -308,7 +310,7 @@ function setSurface(s) {
   meta.surface = s;
   applySurface();
   scheduleThumb(1000);
-  store.putBoard({ ...meta }).catch(saveFailed);
+  saveLook().catch(saveFailed);
   if (meta.github) updateGitHub();
   libSyncAfterSave();
 }
@@ -320,6 +322,7 @@ async function openBoard(id) {
   finishRename();
   stopShow();
   editor.pointerCancel();
+  $('pwDialog').close(); // the password asked for was the board left's (connect() asks again)
   await flush();
   await makeThumb(); // the board left
   holdOpen(id); // before its items are read: see isOpen
@@ -692,7 +695,8 @@ function hideMenu() { $('libMenu').hidden = true; }
 function boardMenu(b, btn) {
   showMenu(btn, [
     ['open', () => { location.hash = hashFor(b.id); toggleBoards(false); }],
-    ['rename…', () => renameBoard(b)],
+    // a view link's name is the editors' (the name field is read-only too)
+    ...(b.share && !b.share.d ? [] : [['rename…', () => renameBoard(b)]]),
     ['duplicate', () => duplicateBoard(b)],
     ['move to…', () => moveBoard(b)],
     [b.fav ? 'no longer a favourite' : 'make it a favourite', () => libAct(() => store.setPlace(b.id, { fav: !b.fav }))],
@@ -721,6 +725,7 @@ async function renameBoard(b) {
     for (const it of await store.loadItems(b.id)) r.see(it.v);
     r.see(b.nameV);
     await store.putBoard({ ...b, name, nameV: r.tick(), updated: Date.now() });
+    lookSaved(b.id);
   });
 }
 
@@ -956,7 +961,7 @@ async function sweep() {
 }
 
 function rename() {
-  if (!meta) return;
+  if (!meta || readOnly()) return;
   const name = $('boardName').value.trim() || UNTITLED;
   $('boardName').value = name;
   if (name === meta.name) return;
@@ -964,7 +969,8 @@ function rename() {
   meta.nameV = replica.tick();
   meta.updated = Date.now();
   document.title = `${name} — Whiteboard`;
-  store.putBoard({ ...meta }).catch(saveFailed);
+  const id = meta.id;
+  store.putBoard({ ...meta }).then(() => lookSaved(id), saveFailed);
   session?.renamed();
   if (meta.github) updateGitHub();
   libSyncAfterSave();
@@ -1012,6 +1018,40 @@ async function shareChanged(e) {
   await connect();
 }
 
+/**
+ * Save the open board's record with its surface and background as they are here: any other
+ * save keeps those the store has (store.js's metaToPut), so that a tab that has not seen them
+ * changed cannot put the old ones back. The other tabs are told.
+ */
+async function saveLook() {
+  const id = meta.id;
+  await store.putBoard({ ...meta }, { look: true });
+  lookSaved(id);
+}
+
+/** Tell the other tabs that a board's name or look was saved: a tab with it open takes them. */
+function lookSaved(id) {
+  try { localStorage.setItem(LOOK, JSON.stringify([id, Date.now()])); } catch { /* no storage: the other tabs learn on reload */ }
+}
+
+/** Another tab renamed this board, or changed its surface or background. */
+async function lookChanged(e) {
+  if (e.key !== LOOK || !meta) return;
+  let id;
+  try { [id] = JSON.parse(e.newValue); } catch { return; }
+  if (id !== meta.id) return;
+  const m = await store.getBoard(id);
+  if (!m || meta?.id !== id) return;
+  // the newer name (as saving does); the look as stored
+  if (validVersion(m.nameV) && cmp(m.nameV, meta.nameV ?? [0, '']) > 0) { meta.name = m.name; meta.nameV = m.nameV; replica.see(m.nameV); }
+  const bg = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
+  if (bg !== renderer.background) { renderer.background = bg; renderer.request(); }
+  if (m.background) meta.background = m.background; else delete meta.background;
+  if ((m.surface ?? 'paper') !== surfaceOf()) { meta.surface = m.surface; applySurface(); scheduleThumb(1000); }
+  showMeta();
+  if (meta.github) updateGitHub();
+}
+
 /** Connect this board: to the other tabs always, to the relay when it is shared. */
 async function connect() {
   disconnect();
@@ -1051,6 +1091,8 @@ async function connect() {
     title: () => [meta.name, meta.nameV ?? [0, '']],
     onTitle: (t) => { if (current()) takeTitle(t); },
     getAsset: async (id) => {
+      // only this board's pictures: the store holds every board's, private ones included
+      if (!current() || !usedAssets(editor.board.items.values()).has(id)) return null;
       const b = await store.getAsset(id);
       return b ? { type: b.type, bytes: new Uint8Array(await b.arrayBuffer()) } : null;
     },
@@ -1137,14 +1179,17 @@ async function submitPassword() {
   const pw = $('pwInput').value;
   if (!pw || !meta?.share || $('pwOpen').disabled) return; // Enter pressed again while it works
   $('pwOpen').disabled = true;
+  const m = meta;
   try {
-    const key = await exportKey(await passwordKey(pw, meta.id));
-    if (meta.share.check && (await passwordCheck(key)) !== meta.share.check) {
+    const key = await exportKey(await passwordKey(pw, m.id));
+    const check = await passwordCheck(key);
+    if (meta !== m || !m.share) return; // another board opened meanwhile (or the share stopped)
+    if (m.share.check && check !== m.share.check) {
       toast('That is not the password of this board.', 5000);
       $('pwInput').select();
       return;
     }
-    meta.share.pwKey = key;
+    m.share.pwKey = key;
   } finally { $('pwOpen').disabled = false; }
   $('pwDialog').close();
   await saveShare(meta);
@@ -1159,19 +1204,21 @@ async function startSharing() {
   const m = meta;
   await flush();
   const s = await newSecrets();
-  if (meta !== m || meta.share) return; // clicked twice, or another board opened meanwhile
-  meta.share = { pub: s.pub, d: s.d, password: usePassword };
+  const share = { pub: s.pub, d: s.d, password: usePassword };
   if (usePassword) {
-    meta.share.pwKey = await exportKey(await passwordKey(pw, meta.id));
-    meta.share.check = await passwordCheck(meta.share.pwKey);
+    share.pwKey = await exportKey(await passwordKey(pw, m.id));
+    share.check = await passwordCheck(share.pwKey);
   }
-  else meta.share.key = s.key;
+  else share.key = s.key;
+  if (meta !== m || meta.share) return; // clicked twice, or another board opened meanwhile
+  meta.share = share;
   // this board's name wins over "Shared board" in the browsers that join
   meta.nameV = replica.tick();
-  await saveShare(meta);
+  await saveShare(m);
   $('sharePassword').value = '';
+  if (meta !== m) return; // another board opened while it was saved
   await connect();
-  copyLink(true);
+  if (meta === m) copyLink(true);
 }
 
 async function stopSharing() {
@@ -2227,9 +2274,11 @@ async function mergeIn(g, remote, still = ghStill) {
   if ((m.remove.length || m.add.length) && editor.board.readOnly) throw viewOnly();
   if (m.remove.length || m.add.length) editor.board.commit(m.remove, m.add);
   // a new name or paper there, where they were not changed here
+  const was = [meta.name, meta.background, meta.surface];
   if (data.name !== g.name && meta.name === g.name) { meta.name = data.name; meta.nameV = replica.tick(); showMeta(); session?.renamed(); }
   if (data.background !== g.background && renderer.background === g.background) { renderer.background = data.background; meta.background = data.background; renderer.request(); showMeta(); }
   if (data.surface !== (g.surface ?? 'paper') && surfaceOf() === (g.surface ?? 'paper')) { meta.surface = data.surface; applySurface(); }
+  if (was[0] !== meta.name || was[1] !== meta.background || was[2] !== meta.surface) saveLook().catch(saveFailed);
   Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface });
   return m;
 }
@@ -2564,7 +2613,8 @@ async function mergeStored(b, g, text) {
     if (b.share || b.shared) records.push({ id, del: true, v: r.tick() });
     else removed.push(id);
   }
-  await store.saveChange(next, removed, records);
+  await store.saveChange(next, removed, records, { look: next.background !== b.background || next.surface !== b.surface });
+  lookSaved(b.id);
   return { data, conflicts: m.conflicts, differs: m.differs };
 }
 
@@ -2949,6 +2999,8 @@ function ghRestore(g, c) {
       await mergeIn(g, head);
       g.at = Date.now();
       await saveLink(meta, g);
+      ghStill();
+      if (fileKey(meta.github) !== fileKey(g) || readOnly()) return;
     }
     const r = restoreTo(editor.board.all(), data.items);
     // its name and paper too
@@ -2960,7 +3012,7 @@ function ghRestore(g, c) {
       if (data.background !== renderer.background) { renderer.background = data.background; meta.background = data.background; renderer.request(); }
       if (data.surface !== surfaceOf()) { meta.surface = data.surface; applySurface(); }
       showMeta();
-      await store.putBoard({ ...meta });
+      await saveLook();
       updateGitHub();
     }
     if (data.skipped) toast(`Restored, without ${data.skipped} item(s) of that version that could not be read. Commit to save it.`, 8000);
@@ -4226,7 +4278,7 @@ export function start() {
   $('background').addEventListener('change', (e) => {
     renderer.background = e.target.value;
     renderer.request();
-    if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
+    if (meta) { meta.background = e.target.value; saveLook().catch(saveFailed); }
     if (meta?.github) updateGitHub();
     libSyncAfterSave();
   });
@@ -4252,6 +4304,7 @@ export function start() {
   addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   addEventListener('storage', shareChanged);
   addEventListener('storage', linkChanged);
+  addEventListener('storage', lookChanged);
   addEventListener('storage', boardDeleted);
   $('shareStart').addEventListener('click', startSharing);
   $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });

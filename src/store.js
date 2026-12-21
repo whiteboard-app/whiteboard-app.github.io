@@ -14,6 +14,7 @@
 // Browser only. The records are plain: see board.js's `plain`.
 
 import { usedAssets, assetFate } from './assets.js';
+import { cmp } from './sync.js';
 
 const DB = 'whiteboard';
 const VERSION = 3; // 3: `thumbs` added
@@ -99,17 +100,21 @@ export async function loadItems(id) {
   return rows.map(({ b, ...it }) => it);
 }
 
+const stamp = (v) => (Array.isArray(v) ? v : [0, '']);
+
 /**
- * The record to put for a board (`meta`) over the one stored. Its `share`, its `github` and its
- * place in the library (`folder`, `fav`: own.library) are kept as stored unless `own` names
- * them: another tab may have shared the board (or stopped),
- * or linked it to a file on GitHub, committed it (a new sha and base) or unlinked it, since this
- * one read it, and an old copy must not undo that. With no record stored, `meta` is put as it is
- * when the save makes the board (`own.create`); otherwise nothing is put (null): the board was
- * deleted, in another tab say, and a tab that still has it open must not bring it back.
+ * The record to put for a board (`meta`) over the one stored. Its `share`, its `github`, its
+ * place in the library (`folder`, `fav`: own.library) and its look (`surface`, `background`:
+ * own.look) are kept as stored unless `own` names them: another tab may have shared the board
+ * (or stopped), linked it to a file on GitHub, committed it (a new sha and base) or unlinked
+ * it, or turned it into a blackboard, since this one read it, and an old copy must not undo
+ * that. The name is the one of the newest stamp (`nameV`), stored or given. With no record
+ * stored, `meta` is put as it is when the save makes the board (`own.create`); otherwise
+ * nothing is put (null): the board was deleted, in another tab say, and a tab that still has
+ * it open must not bring it back.
  * Pure.
  * @param {BoardMeta | undefined} stored  @param {BoardMeta} meta
- * @param {{share?: boolean, github?: boolean, library?: boolean, create?: boolean}} [own]  the fields `meta` decides
+ * @param {{share?: boolean, github?: boolean, library?: boolean, look?: boolean, create?: boolean}} [own]  the fields `meta` decides
  * @returns {BoardMeta | null}
  */
 export function metaToPut(stored, meta, own = {}) {
@@ -118,6 +123,10 @@ export function metaToPut(stored, meta, own = {}) {
   const s = own.share ? share : stored.share;
   const g = own.github ? github : stored.github;
   const lib = own.library ? { folder, fav } : { folder: stored.folder, fav: stored.fav };
+  if (!own.look) {
+    for (const k of ['surface', 'background']) if (k in stored) rest[k] = stored[k]; else delete rest[k];
+  }
+  if (cmp(stamp(stored.nameV), stamp(meta.nameV)) > 0) { rest.name = stored.name; rest.nameV = stored.nameV; }
   // (and once shared, it was: another tab may have stopped sharing it meanwhile)
   if (stored.shared) rest.shared = true;
   return { ...rest, ...(s ? { share: s } : {}), ...(g ? { github: g } : {}), ...(lib.folder ? { folder: lib.folder } : {}), ...(lib.fav ? { fav: true } : {}) };
@@ -136,8 +145,9 @@ function putMeta(boards, meta, own, then = () => {}) {
 
 /**
  * @param {BoardMeta} meta
- * @param {{share?: boolean, github?: boolean, create?: boolean}} [own]  its `share`, its `github`,
- * as given; `create`: put it even when no record is stored (see metaToPut)
+ * @param {{share?: boolean, github?: boolean, library?: boolean, look?: boolean, create?: boolean}} [own]
+ * its `share`, its `github`, its place, its look, as given; `create`: put it even when no record is
+ * stored (see metaToPut)
  */
 export async function putBoard(meta, own = {}) {
   const tx = (await db()).transaction('boards', 'readwrite');
