@@ -229,3 +229,12 @@ test('on the blackboard, a highlighter looks among the pictures only', async () 
   await boardPDF({ items, surface: 'blackboard' });
   assert.ok(counter.reads / n < 20, `${counter.reads / n} reads of each pen stroke`);
 });
+
+test('on a page around a board that reaches far, the drawing fills the page exactly', async () => {
+  const page = { x: -5e7, y: 0, w: 1.3e8, h: 1000 };
+  const { pages } = await parse(await boardPDF({ items: [stroke({ pts: [0, 0, 0.5, 9, 9, 0.5] })], pages: [page] }));
+  const [a, d, e, f] = /^q\n(\S+) 0 0 (\S+) (\S+) (\S+) cm$/m.exec(pages[0].content).slice(1).map(Number);
+  const [, , w, h] = pages[0].box;
+  assert.ok(Math.abs(page.x * a + e) < 0.01 && Math.abs((page.x + page.w) * a + e - w) < 0.01, `${page.x * a + e} … ${(page.x + page.w) * a + e} on a page ${w} wide`);
+  assert.ok(Math.abs((page.y + page.h) * d + f) < 0.01 && Math.abs(page.y * d + f - h) < 0.01);
+});
