@@ -55,8 +55,11 @@ const badSegment = (seg) => {
   return d === '' || d === '.' || d === '..' || /[\\/]/.test(d);
 };
 
-/** A path inside the repository: no empty, '.' or '..' segments, no backslashes. */
-export const isSafePath = (s) => typeof s === 'string' && s !== '' && s.length < 1000 && !s.split('/').some(badSegment);
+// half a surrogate pair, which encodeURIComponent throws on
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** A path inside the repository: no empty, '.' or '..' segments, no backslashes, well formed. */
+export const isSafePath = (s) => typeof s === 'string' && s !== '' && s.length < 1000 && !LONE_SURROGATE.test(s) && !s.split('/').some(badSegment);
 
 /** A branch; branch names hold '/', so the same rule as paths. */
 export const isSafeRef = isSafePath;

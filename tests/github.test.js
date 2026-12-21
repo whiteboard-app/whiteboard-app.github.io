@@ -60,6 +60,11 @@ test('names that could leave the repository are refused before any request', asy
   }
   assert.equal(calls.length, 0);
   assert.ok(isSafePath('boards/my board.svg'));
+  assert.ok(isSafePath('boards/\u{1F600}.svg'));
+  // half an emoji, which encodeURIComponent throws on
+  assert.equal(isSafePath('boards/a\uD83D.svg'), false);
+  assert.equal(isSafePath('boards/\uDE00a.svg'), false);
+  await assert.rejects(gh.getFile('o', 'r', 'a\uD83D/b.svg', 'main'), (e) => e.status === 400);
 });
 
 test('the .svg files of a branch', async () => {

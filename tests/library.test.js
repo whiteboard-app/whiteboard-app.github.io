@@ -62,3 +62,10 @@ test('a save keeps the folder and the star the store has, unless it is of them',
   assert.deepEqual([moved.folder, 'fav' in moved], ['Y', false]);
   assert.equal(metaToPut(undefined, { id: 'n', folder: 'Z' }, { create: true }).folder, 'Z');
 });
+
+test('a folder name cut to MAX_SEGMENT does not end in half an emoji', () => {
+  const name = cleanSegment('a'.repeat(MAX_SEGMENT - 1) + '\u{1F600}b');
+  assert.equal(name, 'a'.repeat(MAX_SEGMENT - 1));
+  assert.ok(normFolder(`x/${'a'.repeat(MAX_SEGMENT - 2)}\u{1F600}b`).endsWith('\u{1F600}'));
+  assert.doesNotThrow(() => encodeURIComponent(normFolder(`${'a'.repeat(MAX_SEGMENT - 1)}\u{1F600}`)));
+});
