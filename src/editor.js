@@ -143,6 +143,8 @@ export class Editor {
   setViewport(width, height) {
     this.width = width;
     this.height = height;
+    // a board of pages keeps its limits in the new size (a page no narrower than the window)
+    this.camera = this.#limit(this.camera);
     this.emit('view');
   }
 
