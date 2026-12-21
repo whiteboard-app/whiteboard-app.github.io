@@ -667,3 +667,42 @@ test('an item at the highest z a peer may send does not make what is drawn here 
   // a z past the limit is not taken from a peer
   assert.equal(checkItem(plain(makeItem({ ...plain(stroke(0)), z: MAX_Z + 1 })), 'x'), null);
 });
+
+test('a hello gets the board from the first editor in line, not from everyone; from the next when the first is gone', async () => {
+  const s = await newSecrets();
+  const net = relay();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const counted = (x) => { x.boards = 0; const f = x.session.o.snapshot; x.session.o.snapshot = () => { x.boards++; return f(); }; return x; };
+  const a = counted(browser('a', net, await keysFor(s), [stroke(0), stroke(10), stroke(20)]));
+  await a.session.start();
+  const others = [];
+  for (const id of ['b', 'c', 'd', 'e']) others.push(counted(browser(id, net, await keysFor(s))));
+  await Promise.all(others.map((x) => x.session.start()));
+  await settle();
+  await wait(2100); // a answers the first at once, the others together a little later
+  await settle();
+  for (const x of others) assert.equal(x.board.size, 3, x.session.peer);
+  for (const x of [a, ...others]) x.boards = 0;
+  await wait(2000); // (a answered a moment ago: one more would wait for ANSWER_MS)
+  // one more comes: everyone says who they are, but only a, here first, sends the board
+  const late = browser('late', net, await keysFor(s));
+  await late.session.start();
+  await wait(3200); // and no one sends it again after it came
+  await settle();
+  assert.equal(late.board.size, 3);
+  assert.equal(late.session.peers.size, 5);
+  assert.deepEqual([a, ...others].map((x) => x.boards), [1, 0, 0, 0, 0]);
+  // a goes without a word: the next in line sends the board, a little later
+  a.session.o.transport.cut = true;
+  a.session.o.transport.send = () => {};
+  for (const x of others) x.boards = 0;
+  const late2 = browser('late2', net, await keysFor(s));
+  await late2.session.start();
+  await settle();
+  assert.equal(late2.board.size, 0);
+  await wait(3200);
+  await settle();
+  assert.equal(late2.board.size, 3);
+  assert.ok(others.reduce((n, x) => n + x.boards, 0) >= 1);
+  for (const x of [late, late2, ...others]) await x.session.close();
+});
