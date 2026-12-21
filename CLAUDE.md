@@ -11,7 +11,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   PDFs (a browser gives a script no way to draw a PDF's pages): `vendor/pdfjs/`, copied
   unchanged from the npm package (`SHA256SUMS`, checked by a test; its README says how to
   update it), served from the site, loaded by `ui.js` alone with a dynamic `import()` when
-  a PDF comes in, and not in `SHELL` (the service worker keeps it once used). It runs with
+  a PDF comes in, and not in `SHELL` (the service worker keeps it once used, and
+  carries it over to a new `CACHE`). It runs with
   `useWasm: false` (its JavaScript image decoders), so the CSP needs nothing more.
 - **No server.** Boards are kept in the browser (IndexedDB, `src/store.js`). Saving to GitHub
   (milestone 2) must keep it so. Live sharing goes through `worker/relay.js` (a Cloudflare
@@ -47,7 +48,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   copied in `.github/workflows/pages.yml`. The PNG icons are rendered from `icons/icon.svg`
   and `icons/icon-maskable.svg` with `rsvg-convert`.
 - A new version is noticed by `checkForUpdate` (ui.js): it fetches `src/version.js` past
-  every cache and compares the commit Pages wrote there with the page's own `BUILD`
+  every cache (`no-store`, which the service worker neither answers nor keeps) and compares the commit Pages wrote there with the page's own `BUILD`
   (`newerBuild`, version.js; never on a development page). Asked when the page comes back
   into sight or online (at most every `UPDATE_GAP_MS`), and every `UPDATE_EVERY_MS`; the bar
   offers *reload* (after `flush`) or *later* (quiet until a newer commit still). The service
