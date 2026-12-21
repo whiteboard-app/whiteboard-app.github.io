@@ -41,3 +41,21 @@ test('a save does not bring back a board deleted meanwhile (in another tab)', ()
   assert.equal(metaToPut(undefined, m), null);
   assert.equal(metaToPut(undefined, m, { share: true, github: true }), null);
 });
+
+test('an old copy does not put back the old name, surface or background (another tab changed them)', () => {
+  const stored = { id: 'b', name: 'Renamed', nameV: [9, 'A'], surface: 'blackboard', background: 'grid', updated: 2 };
+  const tabB = { id: 'b', name: 'Old', nameV: [3, 'B'], surface: 'paper', background: 'dots', updated: 3 };
+  const m = metaToPut(stored, tabB);
+  assert.deepEqual([m.name, m.nameV, m.surface, m.background, m.updated], ['Renamed', [9, 'A'], 'blackboard', 'grid', 3]);
+  // a look the store has none of is not made up
+  assert.equal('surface' in metaToPut({ id: 'b', name: 'B' }, { id: 'b', name: 'B', surface: 'paper' }), false);
+});
+
+test('a newer name, and the look when the save is of it, are written as given', () => {
+  const stored = { id: 'b', name: 'Old', nameV: [3, 'B'], surface: 'paper', background: 'dots' };
+  const m = metaToPut(stored, { id: 'b', name: 'New', nameV: [4, 'A'], surface: 'blackboard', background: 'grid' }, { look: true });
+  assert.deepEqual([m.name, m.nameV, m.surface, m.background], ['New', [4, 'A'], 'blackboard', 'grid']);
+  // never stamped (a board from before names were): the name given
+  assert.equal(metaToPut({ id: 'b', name: 'Old' }, { id: 'b', name: 'New' }).name, 'New');
+  assert.equal(metaToPut({ id: 'b', name: 'Old', nameV: [2, 'x'] }, { id: 'b', name: 'New', nameV: [2, 'x'] }).name, 'New');
+});
