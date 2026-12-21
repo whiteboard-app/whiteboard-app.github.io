@@ -79,13 +79,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   its worker, and only pixels come out.
 - Pictures no board uses are removed by mark and sweep (`assets.js`, `store.sweepAssets`),
   about once a day (a few seconds after the page starts, idle) and soon after a board is
-  deleted. In one transaction over `items` and `assets`: a picture no item refers to
+  deleted. The items are read in batches (`SWEEP_BATCH`, readonly, so saving goes on), then
+  in one transaction over `assets`: a picture no item refers to
   (tombstones do not count), nor what this tab holds (the open board, its undo and redo, the
   copied items), is marked `unused: <time>`; one marked a day before or more is deleted; one
-  used again loses its mark (at once: `saveChange` unmarks the pictures of the items it
-  writes, so one used again and dropped again between two sweeps gets its full day), and so
-  does one kept again (`putAsset` writes it unmarked), so a picture being added is never
-  deleted. Other tabs are covered only by the day: a picture
+  used again loses its mark (at once: every write of an item, `saveChange` and `copyBoard`,
+  unmarks its pictures in the same transaction, so one used again and dropped again between
+  two sweeps gets its full day, and one used by an item written while the sweep reads is
+  marked at most), and so does one kept again (`putAsset` writes it unmarked), so a picture
+  being added is never deleted. Other tabs are covered only by the day: a picture
   kept only in another tab's undo for longer comes back without its bytes, drawn as missing
   and asked for (`need`) if the board is shared.
 - The board's canvas is sized in pixels by `Renderer.resize` (the window's `innerWidth` ×
