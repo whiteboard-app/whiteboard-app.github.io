@@ -115,12 +115,19 @@ function simpleOf(item, scale) {
   return r;
 }
 
+/** the fewest pixels a text box's image has on its long side (textScale) */
+const TEXT_MIN_PX = 64;
+
 /**
  * The pixels a unit a text box's image is drawn at for `scale` device pixels a unit: the
- * power of two at or above it, but none bigger than 4096 pixels a side for a box of `room`.
+ * power of two at or above it, but none bigger than 4096 pixels a side for a box of `room`,
+ * and none smaller than 64 on its long side: zoomed out further, that image is drawn smaller
+ * rather than the box laid out again at every level.
  */
 export function textScale(scale, [w, h]) {
-  return Math.min(2 ** Math.ceil(Math.log2(scale)), 2 ** Math.floor(Math.log2(4096 / Math.max(w, h, 1))));
+  const long = Math.max(w, h, 1);
+  const least = 2 ** Math.ceil(Math.log2(TEXT_MIN_PX / long));
+  return Math.min(Math.max(2 ** Math.ceil(Math.log2(scale)), least), 2 ** Math.floor(Math.log2(4096 / long)));
 }
 
 /**

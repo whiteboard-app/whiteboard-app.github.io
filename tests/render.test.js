@@ -149,12 +149,22 @@ test('a text box at a new scale is drawn from its image at another until its own
 test('a text box\'s image is a power of two pixels a unit, never over 4096 a side', () => {
   assert.equal(textScale(1, [100, 50]), 1);
   assert.equal(textScale(1.5, [100, 50]), 2);
-  assert.equal(textScale(0.3, [100, 50]), 0.5);
+  assert.equal(textScale(0.3, [200, 50]), 0.5);
   assert.equal(textScale(1.5, [4014, 3960]), 1);
   assert.equal(textScale(3, [1264, 1010]), 2);
   assert.equal(textScale(1, [10000, 10]), 0.25);
   for (const [scale, room] of [[1.5, [4014, 3960]], [3, [1264, 1010]], [64, [33, 20]], [0.7, [5000, 100]]]) {
     assert.ok(Math.max(...room) * textScale(scale, room) <= 4096, `${scale} ${room}`);
+  }
+});
+
+test('zoomed out, a text box is not laid out again once its image is 64 pixels on its long side', () => {
+  assert.equal(textScale(0.3, [100, 50]), 1);
+  const levels = new Set([1, 0.5, 0.25, 0.125, 1 / 16, 1 / 32, 1 / 64].map((s) => textScale(s, [139, 40])));
+  assert.deepEqual([...levels], [1, 0.5]);
+  for (const [scale, room] of [[0.001, [100, 50]], [1e-6, [5000, 100]], [0.01, [0, 0]], [0.5, [3, 2]]]) {
+    const px = Math.max(...room, 1) * textScale(scale, room);
+    assert.ok(px >= 64 && px <= 4096, `${scale} ${room}: ${px}`);
   }
 });
 
