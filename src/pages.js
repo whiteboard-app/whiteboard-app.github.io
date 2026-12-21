@@ -10,6 +10,7 @@
 // Pure, tested headless.
 
 import { PAGES_GAP } from './board.js';
+import { MAX_ZOOM } from './camera.js';
 
 /** a page of A4, in board units (a CSS pixel: 96 an inch): 210 × 297 mm */
 export const A4 = Object.freeze({ w: 793.7, h: 1122.52 });
@@ -19,6 +20,8 @@ export const PAGE_FORMATS = Object.freeze({ a4: [A4.w, A4.h], 'a4-landscape': [A
 export const NOTEBOOK_GAP = PAGES_GAP;
 /** the most pages a board may have */
 export const MAX_PAGES = 1000;
+/** the least width and height of a page (units): smaller ones, from a file or a peer, are refused */
+export const MIN_PAGE_SIZE = 10;
 /** around a page fitted to the window (screen pixels) */
 const FIT_MARGIN = 16;
 
@@ -177,9 +180,13 @@ export function pagesOf(nb, box) {
   return [pageIndexAt(nb, box[1]), pageIndexAt(nb, box[3])];
 }
 
-/** The least zoom on pages: a page as wide as a window `vw` pixels wide, but for the margins. */
+/**
+ * The least zoom on pages: a page as wide as a window `vw` pixels wide, but for the margins.
+ * Never past `MAX_ZOOM`, so that a narrow page cannot hold the view zoomed in further than
+ * one can zoom.
+ */
 export function leastZoom(nb, vw) {
-  return Math.max(0.05, (vw - 2 * FIT_MARGIN) / nb.w);
+  return Math.min(MAX_ZOOM, Math.max(0.05, (vw - 2 * FIT_MARGIN) / nb.w));
 }
 
 /**

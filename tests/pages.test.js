@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf, pageInView } from '../src/pages.js';
+import { A4, PAGE_FORMATS, NOTEBOOK_GAP, MAX_PAGES, notebookOf, formatOf, pageRect, pageRects, columnBox, pageIndexAt, pageAt, ontoPage, clipToPages, limitView, fitPage, pagesAround, intoArea, outOfArea, pagesOf, pageInView, MIN_PAGE_SIZE } from '../src/pages.js';
+import { checkItem } from '../src/sync.js';
+import { MAX_ZOOM } from '../src/camera.js';
 import { Board, makePages, makeStroke, makeText, makeFrame, plain, drawOrder } from '../src/board.js';
 import { Editor } from '../src/editor.js';
 import { readItem, toSVG, fromSVG } from '../src/svgfile.js';
@@ -96,6 +98,24 @@ test('the pages item is read like any item, within limits, and is no item to dra
   ed.setViewport(1000, 800);
   ed.selectAll();
   assert.deepEqual([...ed.selection], [s.id], 'select all leaves the pages out');
+});
+
+test('a pages item’s sizes must be numbers, and a page no smaller than MIN_PAGE_SIZE', () => {
+  const nb = plain(nb3());
+  for (const bad of [{ w: '800' }, { h: '1e6' }, { w: [500] }, { h: true }, { w: 0.001 }, { h: MIN_PAGE_SIZE - 1 }]) {
+    assert.equal(readItem({ ...nb, ...bad }, 0), null, JSON.stringify(bad));
+    assert.equal(checkItem({ ...nb, ...bad }, 'p0'), null, 'nor from a peer: ' + JSON.stringify(bad));
+  }
+  assert.equal(readItem({ ...nb, w: MIN_PAGE_SIZE, h: MIN_PAGE_SIZE }, 0).w, MIN_PAGE_SIZE);
+});
+
+test('narrow pages never hold the view zoomed in past MAX_ZOOM', () => {
+  const nb = makePages({ x: 0, y: 0, w: MIN_PAGE_SIZE, h: MIN_PAGE_SIZE, n: 1 });
+  assert.equal(limitView({ x: 0, y: 0, zoom: 1 }, nb, 1200, 800).zoom, MAX_ZOOM);
+  const ed = new Editor(new Board([nb]));
+  ed.setViewport(1200, 800);
+  ed.zoomToFit();
+  assert.ok(ed.camera.zoom <= MAX_ZOOM, String(ed.camera.zoom));
 });
 
 test('files keep the pages, and show them as sheets; the .pdf has a page per page', () => {

@@ -98,7 +98,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   level stands in. Their size is measured in the DOM (`textlayer.js`) when they are edited.
   Pictures are decoded no bigger than they are drawn (halved by powers of two,
   `pictureHalvings`, from the size `pictureSize` reads in their first bytes), and those
-  decoded kept to `PICTURE_BYTES`, the least recently drawn let go first.
+  decoded kept to `PICTURE_BYTES`, the least recently drawn let go first. One from a file or
+  a peer may claim any size (a small PNG can decode to gigabytes): one over
+  `MAX_PICTURE_SIDE` a side or `MAX_PICTURE_PIXELS` in all, or whose size cannot be read
+  (`pictureFits`), is never decoded: drawn as missing, left out of .pdf and .png.
 - LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
@@ -158,7 +161,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   between the controls, full screen; following needs nothing more. If the slide shown goes,
   the show goes to the one in its place (`slideAfter`), or ends when there are none.
 - A board of pages (`pages.js`, pure) is one item, `{kind: 'pages', x, y, w, h, n}` (board.js's
-  `makePages`; read by `readItem` within `MAX_PAGES`): n pages of w × h one under another,
+  `makePages`; read by `readItem` within `MAX_PAGES`, its sides numbers of at least
+  `MIN_PAGE_SIZE`): n pages of w × h one under another,
   `NOTEBOOK_GAP` apart. Being an item, adding, deleting and moving pages (`addPage`,
   `deletePage`, `movePage`: the page and what is on it, by the middle of each item's box,
   `itemPage`) are one commit each with what they move: undone, shared, merged and kept in files like any
@@ -168,7 +172,7 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (`Board.pages()`, `notebookOf`). On pages: a finished stroke is cut to them (`clipToPages`),
   the text tool writes only on them, pictures go `ontoPage`, a PDF comes in as new pages after
   the one in view (`#pdfIntoPages`, no frames), every camera goes through `limitView` (zoomed out
-  no further than a page as wide as the window, `leastZoom`; nothing shown past the pages), and *fit* is `fitPage`.
+  no further than a page as wide as the window, `leastZoom`, never past `MAX_ZOOM`; nothing shown past the pages), and *fit* is `fitPage`.
   The pages pane (ui.js, its button beside ☰ on boards of pages; wanted or not in `whiteboard:pagePane`) lists a picture of each
   page (`Renderer.thumbnail` of its `pageRect`), drawn for those in sight (an
   IntersectionObserver) when the pages a change touched (`pagesOf`) go stale; while it shows,
@@ -188,7 +192,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   the first page. A new board of pages is written with its pages item at once (`newBoard`:
   no undo step).
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
-  (`eraseStroke`). The laser's trails live in the editor, never on the board.
+  (`eraseStroke`), adding points only where the eraser passes (`nearPart`), at most
+  `MAX_STROKE_POINTS` a sweep, and none of the pieces longer than a stroke may be. The laser's trails live in the editor, never on the board.
 - A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the controls
   follow it (light on paper, dark on the blackboard: `applyTheme` in ui.js). Items keep the colours they were drawn in: `inkOn` shows a
   colour that would not read on the surface with its lightness turned over (black ink as
@@ -269,7 +274,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - Merging (`sync.js`): last writer wins per item, by Lamport stamps `[counter, peer]`;
   deletions are kept as tombstones (`{id, v, del: true}` rows in `items`), also once sharing
   has stopped (`meta.shared`), so that joining again does not bring them back. Remote changes
-  come in through `Board.applyRemote`, outside the undo history.
+  come in through `Board.applyRemote`, outside the undo history. Stamps from elsewhere (and
+  the title's) may take the clock at most `AHEAD` (2^32) past what this browser knew when it
+  opened the board (`see` raises that ceiling, `take` does not; each local `tick` raises it by
+  one), so that a peer cannot use the counters up: a counter is at most the number of changes
+  ever made to the board, so honest peers, even back from long offline, stay far below.
 - Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not. Only a
   save that makes a board (`create`, store.js) writes its record when none is stored, so a
   board deleted in one tab stays deleted; the others are told (local storage) and leave it.

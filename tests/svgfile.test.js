@@ -230,3 +230,17 @@ test('on the blackboard, a highlighter over a picture is drawn twice: multiplied
   // its data is unchanged: the stroke is read back
   assert.ok(fromSVG(svg, { keep: true }).items.some((it) => it.tool === 'highlighter' && it.id === hl.id));
 });
+
+test('many pictures no item uses cost no more than reading them (not a look over the items each)', () => {
+  const N = 20000, A = 40000;
+  const raw = Array.from({ length: N }, (_, i) => ({ kind: 'stroke', tool: 'pen', color: '#000000', size: 2, pts: [i, 0, 0.5] }));
+  let imgs = '';
+  for (let i = 0; i < A; i++) imgs += `<image id="asset-${i.toString(16).padStart(64, '0')}" href="data:image/png;base64,AAAA"/>`;
+  const text = `<svg xmlns="http://www.w3.org/2000/svg"><metadata id="whiteboard"><![CDATA[${JSON.stringify({ format: 'whiteboard', version: 1, items: raw })}]]></metadata><defs>${imgs}</defs></svg>`;
+  const t = Date.now();
+  const back = fromSVG(text);
+  const ms = Date.now() - t;
+  assert.ok(ms < 1500, `${ms} ms`);
+  assert.equal(back.items.length, N);
+  assert.equal(back.assets.size, 0, 'unused pictures are left out');
+});

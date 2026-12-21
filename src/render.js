@@ -39,6 +39,12 @@ const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next fra
 /** how much of the desk's colour covers what lies off the pages of a board of pages */
 const OFF_PAGE_VEIL = 0.75;
 const PICTURE_BYTES = 256 * 2 ** 20; // decoded pictures kept, besides those just drawn
+// The biggest picture decoded. Pictures put on a board here are at most 4096 a side (ui.js's
+// MAX_SIDE); one from a file or a peer may claim anything, and a few hundred KB of PNG can
+// say 40000 × 40000, gigabytes once decoded (browsers decode it whole before making it
+// smaller). Bigger ones, or ones whose size cannot be read, are drawn as missing.
+export const MAX_PICTURE_SIDE = 8192;
+export const MAX_PICTURE_PIXELS = 2 ** 25; // 32 MP: 128 MB decoded
 
 /** @typedef {import('./board.js').Item} Item */
 
@@ -144,8 +150,36 @@ export function pictureSize(b) {
   } else {
     const j = jpegInfo(b);
     if (j) size = j.orientation >= 5 && j.orientation <= 8 ? { width: j.height, height: j.width } : { width: j.width, height: j.height };
+    else size = jpegFrame(b);
   }
   return size?.width > 0 && size.height > 0 ? size : null;
+}
+
+/** A JPEG's size from its frame header, however it is coded (jpegInfo takes only some). */
+function jpegFrame(b) {
+  if (!(b.length > 4) || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < b.length;) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { width: (b[i + 7] << 8) | b[i + 8], height: (b[i + 5] << 8) | b[i + 6] };
+    if (m === 0xd9 || m === 0xda) return null;
+    i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+  }
+  return null;
+}
+
+/** Is a picture of this size (`pictureSize`'s; null: unknown) one to decode? */
+export function pictureFits(size) {
+  return !!size && size.width <= MAX_PICTURE_SIDE && size.height <= MAX_PICTURE_SIDE && size.width * size.height <= MAX_PICTURE_PIXELS;
+}
+
+/** The size of the picture in `blob` (pictureSize), read from as much of it as that takes. */
+export async function blobPictureSize(blob) {
+  const head = pictureSize(new Uint8Array(await blob.slice(0, 2 ** 18).arrayBuffer()));
+  // a JPEG may have more than that before its frame header
+  return head ?? (blob.size > 2 ** 18 ? pictureSize(new Uint8Array(await blob.arrayBuffer())) : null);
 }
 
 /**
@@ -282,8 +316,12 @@ export function labelPixels(name, surface) {
   return { ...pixelsOf(canvas), w: canvas.width / s, h };
 }
 
-/** A picture's pixels (a PNG, GIF or WebP: its first frame), made smaller if a side is over `max`. */
+/**
+ * A picture's pixels (a PNG, GIF or WebP: its first frame), made smaller if a side is over
+ * `max`; null if it is too big to decode (pictureFits).
+ */
 export async function picturePixels(blob, max) {
+  if (!pictureFits(await blobPictureSize(blob))) return null;
   const bmp = await createImageBitmap(blob);
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement('canvas');
@@ -367,18 +405,18 @@ export class Renderer {
     return { bitmap: null, done: false };
   }
 
-  /** Start reading the size of picture `id` (from the first bytes of its file). */
+  /** Start reading the size of picture `id` (from the first bytes of its file, pictureSize). */
   #readPicture(id) {
     const p = { state: 'loading', w: 0, h: 0 };
     this.pictures.set(id, p);
     this.loadAsset(id)
       .then(async (blob) => {
         if (this.pictures.get(id) !== p) return;
-        if (!blob) { p.state = 'missing'; return; }
-        // unread: it is decoded whole once, and its size taken from that
-        const size = pictureSize(new Uint8Array(await blob.slice(0, 2 ** 18).arrayBuffer()));
-        p.w = size?.width ?? 0;
-        p.h = size?.height ?? 0;
+        const size = blob && await blobPictureSize(blob);
+        // too big to decode, or of a size that cannot be read (so it might be): not drawn
+        if (!pictureFits(size)) { p.state = 'missing'; return; }
+        p.w = size.width;
+        p.h = size.height;
         p.state = 'ready';
       })
       .catch(() => { p.state = 'missing'; })

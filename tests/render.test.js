@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Renderer, textScale, pictureSize, pictureHalvings } from '../src/render.js';
+import { Renderer, textScale, pictureSize, pictureHalvings, pictureFits, blobPictureSize, picturePixels, MAX_PICTURE_SIDE, MAX_PICTURE_PIXELS } from '../src/render.js';
 import { Board, makeImage, makeStroke, makeText } from '../src/board.js';
 
 const anything = () => new Proxy(() => {}, { get: (t, k) => (k in t ? t[k] : anything()), set: () => true, apply: () => anything() });
@@ -124,6 +124,32 @@ test('a picture being decoded at a new size is drawn meanwhile from one decoded 
   const near = r.pictureFor(it, 1);
   assert.equal(near.done, false);
   assert.equal(near.bitmap, small.bitmap);
+});
+
+test('a picture too big to decode, or of a size that cannot be read, is drawn as missing and never decoded', async () => {
+  assert.ok(pictureFits({ width: 4096, height: 4096 }) && pictureFits({ width: MAX_PICTURE_SIDE, height: MAX_PICTURE_PIXELS / MAX_PICTURE_SIDE }));
+  assert.ok(!pictureFits({ width: 40000, height: 40000 }) && !pictureFits({ width: MAX_PICTURE_SIDE + 1, height: 1 }));
+  assert.ok(!pictureFits({ width: 6000, height: 6000 }), 'each side fits, the pixels in all do not');
+  assert.ok(!pictureFits(null));
+  // a JPEG coded in a way jpegInfo does not take (arithmetic, SOF9) still has its size read
+  const sof9 = [0xff, 0xc9, 0, 11, 8, 0x9c, 0x40, 0x9c, 0x40, 1, 1, 0x11, 0];
+  assert.deepEqual(pictureSize(Uint8Array.from([0xff, 0xd8, ...sof9])), { width: 40000, height: 40000 });
+  // and a JPEG with more than 256 KB before its frame header, read whole
+  const app = [0xff, 0xe2, 0xff, 0xff, ...Array(0xfffd).fill(0)];
+  const far = new Blob([Uint8Array.from([0xff, 0xd8, ...app, ...app, ...app, ...app, ...app, ...sof9])]);
+  assert.equal(far.size > 2 ** 18, true);
+  assert.deepEqual(await blobPictureSize(far), { width: 40000, height: 40000 });
+  for (const bytes of [png(40000, 40000), Uint8Array.from([0xff, 0xd8, ...sof9]), Uint8Array.from([1, 2, 3])]) {
+    const it = makeImage({ x: 0, y: 0, w: 100, h: 100, asset: 'b' });
+    const r = renderer([it]);
+    r.loadAsset = async () => new Blob([bytes]);
+    decoded.length = 0;
+    r.pictureFor(it, 1);
+    await settle(); await settle();
+    assert.deepEqual(r.pictureFor(it, 1), { bitmap: null, done: true });
+    assert.equal(decoded.length, 0, 'not decoded');
+  }
+  assert.equal(await picturePixels(new Blob([png(40000, 40000)]), 4096), null, 'nor for a .pdf');
 });
 
 test('a text box at a new scale is drawn from its image at another until its own is drawn', async () => {
