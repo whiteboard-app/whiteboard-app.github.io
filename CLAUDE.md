@@ -95,7 +95,8 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   live layer (stroke in progress, lasso, selection and its resize and turning handles, eraser, laser) on
   top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
   same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
-  zoom level (`textScale`: at most 4096 px a side); until it is, the image for the nearest
+  zoom level (`textScale`: at most 4096 px a side, and at least 64 on the long one, drawn
+  smaller further out); until it is, the image for the nearest
   level stands in. The images are kept by look (`textLook`: text, colour, size, room, macros
   used), not by item, so a box moved, turned or restacked is drawn from them at once (a scaled
   one, from its old look's until its own is drawn); `TEXT_BYTES` at most, the least recently
