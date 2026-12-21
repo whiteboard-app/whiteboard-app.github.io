@@ -47,6 +47,9 @@ export function num(v, d = 2) {
   return r === 0 ? '0' : String(r);
 }
 
+/** A page's scale, in no exponent form: 12 decimals, as around a board 1e9 units wide it is 7e-6. */
+const scaleText = (f) => f.toFixed(12).replace(/\.?0+$/, '');
+
 /** A colour #rrggbb as three numbers 0…1. */
 const rgb = (hex) => {
   const n = parseInt(String(hex).slice(1), 16) || 0;
@@ -265,7 +268,9 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
 
   const kids = [];
   for (const page of pages) {
-    const [fx, fy] = pageScale(page.w, page.h);
+    // the scale as written, and everything else from that same value: rounded to fewer
+    // decimals, it put the drawing off the page of a board that reaches far (a tiny scale)
+    const [fx, fy] = pageScale(page.w, page.h).map((f) => Number(scaleText(f)));
     const pw = num(page.w * fx), ph = num(page.h * fy);
     const used = new Set();
     let highlight = false, multiplied = false;
@@ -275,7 +280,7 @@ export async function boardPDF({ items, pages = pdfPages(items), surface = 'pape
       return `q ${imageMatrix(x, y, w, h, rot)} cm /${o.name} Do Q`;
     };
     // board units, y down, the page's top-left corner at its origin
-    const ops = ['q', `${num(fx, 6)} 0 0 ${num(-fy, 6)} ${num(-page.x * fx, 4)} ${num((page.y + page.h) * fy, 4)} cm`, '1 J 1 j'];
+    const ops = ['q', `${scaleText(fx)} 0 0 ${scaleText(-fy)} ${num(-page.x * fx, 4)} ${num((page.y + page.h) * fy, 4)} cm`, '1 J 1 j'];
     ops.push(`${rgb(look.fill)} rg ${num(page.x)} ${num(page.y)} ${num(page.w)} ${num(page.h)} re f`);
     for (const it of ordered) {
       if (!drawnOn(it, page)) continue;
