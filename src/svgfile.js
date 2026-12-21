@@ -129,7 +129,8 @@ export function toSVG(items, { name = 'Whiteboard', background = 'none', surface
     `<title>${xml(name)}</title>`,
     `<metadata id="whiteboard"><![CDATA[${data}]]></metadata>`,
   ];
-  const used = [...new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))].filter((a) => assets.has(a));
+  const pictures = items.filter((it) => it.kind === 'image');
+  const used = [...new Set(pictures.map((it) => it.asset))].filter((a) => assets.has(a));
   if (used.length || items.some((it) => it.kind === 'text')) {
     out.push('<defs>');
     out.push(`<style>${xml(TEXT_CSS)}</style>`);
@@ -143,7 +144,7 @@ export function toSVG(items, { name = 'Whiteboard', background = 'none', surface
     out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.desk}"/>`);
     for (const [x0, y0, x1, y1] of pageRects(nb)) out.push(`<rect x="${num(x0)}" y="${num(y0)}" width="${num(x1 - x0)}" height="${num(y1 - y0)}" fill="${look.fill}"/>`);
   }
-  for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, items, surface)));
+  for (const it of drawOrder(items)) out.push(...itemSVG(it, surface, assets, macros, highlightSplit(it, pictures, surface)));
   out.push('</svg>', '');
   return out.join('\n');
 }

@@ -209,3 +209,23 @@ test('deflate makes zlib data', async () => {
   assert.equal(d[0], 0x78);
   assert.ok(d.length < 100);
 });
+
+/** n pictures, n highlighter strokes and n pen strokes that count how often their kind is read. */
+function countedBoard(n) {
+  const counter = { reads: 0 };
+  const items = [];
+  for (let i = 0; i < n; i++) {
+    items.push(makeImage({ x: i * 500, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: i + 1 }));
+    items.push(makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 10, pts: [i * 500, 5000, 0.5, i * 500 + 10, 5000, 0.5], z: n + i + 1 }));
+    const pen = { ...makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [i * 500, 9000, 0.5, i * 500 + 10, 9000, 0.5], z: 2 * n + i + 1 }) };
+    Object.defineProperty(pen, 'kind', { get: () => (counter.reads++, 'stroke'), enumerable: true });
+    items.push(Object.freeze(pen));
+  }
+  return { items, counter };
+}
+
+test('on the blackboard, a highlighter looks among the pictures only', async () => {
+  const n = 60, { items, counter } = countedBoard(n);
+  await boardPDF({ items, surface: 'blackboard' });
+  assert.ok(counter.reads / n < 20, `${counter.reads / n} reads of each pen stroke`);
+});
