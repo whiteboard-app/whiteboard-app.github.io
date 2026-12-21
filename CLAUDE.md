@@ -284,6 +284,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   before (its IV) is dropped. Big frames go in pieces under the relay's 1 MiB limit; pieces
   are kept, unchecked, for at most 16 frames, 128 MiB and 2 minutes from a frame's first.
   Hellos are answered at most once in 2 s (to all who asked), a picture at most once in 10 s.
+  Everyone answers a hello (who is here), but the board goes only from the first editor in
+  line: each ranks itself by id among the editors here before it came, and sends the board
+  3 s later per rank unless one of those sent it meanwhile (`#answer`), so one gone without a
+  bye holds no one up.
 - Merging (`sync.js`): last writer wins per item, by Lamport stamps `[counter, peer]`;
   deletions are kept as tombstones (`{id, v, del: true}` rows in `items`), also once sharing
   has stopped (`meta.shared`), so that joining again does not bring them back. Remote changes
@@ -295,9 +299,13 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not. Only a
   save that makes a board (`create`, store.js) writes its record when none is stored, so a
   board deleted in one tab stays deleted; the others are told (local storage) and leave it.
+  A save keeps the stored surface and background unless it is of them (`own.look`:
+  `saveLook` in ui.js), and the stored name when its `nameV` is newer (`metaToPut`), so a tab
+  with an old copy cannot put old ones back; the others are told (`LOOK`) and take them.
 - A z is at most `MAX_Z` (board.js) either way: peers and files are checked against it, and
   `nextZ` and `restack` keep within it, so that what is made here is always taken.
-- Pictures are asked for by hash (`need` / `asset`) and checked against it.
+- Pictures are asked for by hash (`need` / `asset`) and checked against it. Only a picture
+  the open board uses is sent: the store holds every board's, private ones too.
 - Who is here (`people.js`): a name and a colour go with hello, state and aw messages
   (`color`: `#rrggbb` or a palette id, taken only through `readColor`). A peer whose hello
   was not signed is marked view only, unless a signed frame of theirs was ever verified;
