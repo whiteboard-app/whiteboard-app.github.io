@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardPath, planPull, planPush, mergeSets, readLibraryFile, libraryFile, isBoardFile, folderOfPath, inLibrary, LIBRARY_FILE } from '../src/libsync.js';
+import { boardPath, planPull, planPush, goneAfter, mergeSets, readLibraryFile, libraryFile, isBoardFile, folderOfPath, inLibrary, LIBRARY_FILE } from '../src/libsync.js';
 
 const lib = { owner: 'me', repo: 'notes', branch: 'main' };
 const sha = (c) => c.repeat(40);
@@ -76,6 +76,28 @@ test('writing: changed, new and moved boards, and the files of boards deleted he
 test('two boards of one name in one folder get two files', () => {
   const p = planPush({ files: [], boards: [{ id: '1', name: 'Untitled' }, { id: '2', name: 'Untitled' }], lib });
   assert.deepEqual(p.write.map((w) => w.path), ['Untitled.svg', 'Untitled (2).svg']);
+});
+
+test('a path freed here and given to another board is written, not also deleted (one commit)', () => {
+  // board "Notes" deleted here, and a new board "Notes" made before the next sync
+  const files = [{ path: 'Notes.svg', sha: sha('1') }];
+  const gone = [{ path: 'Notes.svg', sha: sha('1') }];
+  const boards = [{ id: 'b', name: 'Notes' }];
+  const pull = planPull({ files, boards, lib, gone });
+  assert.deepEqual(planPush({ files, boards, lib, gone: pull.gone }), { write: [{ id: 'b', path: 'Notes.svg', from: null }], remove: [] });
+  // "Notes" renamed "Notes old", and a new "Notes"
+  const p = planPush({ files, boards: [{ id: 'a', name: 'Notes old', github: link('Notes.svg', sha('1')) }, { id: 'b', name: 'Notes' }], lib });
+  assert.deepEqual(p, { write: [{ id: 'a', path: 'Notes old.svg', from: null }, { id: 'b', path: 'Notes.svg', from: null }], remove: [] });
+});
+
+test('a board deleted while a sync runs is still deleted there at the next one', () => {
+  const old = { path: 'Old.svg', sha: sha('1') }, other = { path: 'Other.svg', sha: sha('2') }, done = { path: 'Done.svg', sha: sha('3') };
+  // the sync planned from [other, done]: done is gone there too, other still to go; Old deleted meanwhile
+  assert.deepEqual(goneAfter([other, done], [other], [other, done, old]), [other, old]);
+  // deleted again at a path whose deletion was planned: the newer one wins
+  const again = { path: 'Other.svg', sha: sha('4') };
+  assert.deepEqual(goneAfter([other], [other], [again]), [again]);
+  assert.deepEqual(goneAfter([], [], []), []);
 });
 
 test('favourites and folders merge as sets: what one side added is in, what one took out is out', () => {
