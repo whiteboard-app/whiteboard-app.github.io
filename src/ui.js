@@ -2282,10 +2282,13 @@ async function linkChanged(e) {
   updateGitHub();
 }
 
+/** The error for a linked file that cannot be read as a board (damaged, or of a newer version). */
+const notABoard = (path, e) => Object.assign(new Error(`${path} on GitHub is not a board: ${e.message}`), { notABoard: true });
+
 /** Take in the file as it is on GitHub now (`remote`), merged with the board here (merge.js). */
 async function mergeIn(g, remote, still = ghStill) {
   let data;
-  try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${g.path} on GitHub is not a board: ${e.message}`); }
+  try { data = await readBoardFile(remote.text, true); } catch (e) { throw notABoard(g.path, e); }
   still();
   const m = merge3(g.base, editor.board.all(), data.items);
   // a view link cannot change the board: the file would be marked as taken in when it is not
@@ -2608,7 +2611,8 @@ async function setLink(id, g, folder) {
 
 /** Take a file in, merged with stored board `b` (not the open one): as mergeIn does for that. */
 async function mergeStored(b, g, text) {
-  const data = await readBoardFile(text, true);
+  let data;
+  try { data = await readBoardFile(text, true); } catch (e) { throw notABoard(g.path, e); }
   const rows = await store.loadItems(b.id);
   const local = [];
   for (const r of rows) if (!r.del) { try { local.push(makeItem(r)); } catch { /* left as it is */ } }
@@ -2642,6 +2646,9 @@ async function fileOf(b, items) {
   return toSVG(items, lookFor(b), await assetURLs(items), open ? macros : collectMacros(items));
 }
 
+/** Files of linked boards a sync could not read (path@sha), already said so. */
+const unreadableSaid = new Set();
+
 /** One sync of library `lib` (see libsync.js). */
 async function syncLibrary(lib) {
   for (let attempt = 0; ; attempt++) {
@@ -2673,6 +2680,12 @@ async function syncLibrary(lib) {
     // changes there); the next sync tries again
     const later = new Set();
     const OPENED = new Error('Another board was opened meanwhile.');
+    // a linked board's file that cannot be read as a board: said once (per version of the file)
+    const unreadable = (t, e) => {
+      if (unreadableSaid.has(`${t.path}@${t.sha}`)) return;
+      unreadableSaid.add(`${t.path}@${t.sha}`);
+      toast(`${e.message.replace(/\.$/, '')}. Its board here is not synced until the file is a board again.`, 10000);
+    };
     for (const mv of pull.moved) {
       const b = byId.get(mv.id);
       await setLink(mv.id, { ...b.github, path: mv.path }, folderOfPath(mv.path));
@@ -2690,8 +2703,9 @@ async function syncLibrary(lib) {
         try {
           m = await mergeIn(g, { text, sha: t.sha }, () => { libStill(lib); if (meta !== m0) throw OPENED; });
         } catch (e) {
-          if (e !== OPENED) throw e;
+          if (e !== OPENED && !e.notABoard) throw e;
           later.add(t.id);
+          if (e.notABoard) unreadable(t, e);
           continue;
         }
         conflicts += m.conflicts;
@@ -2704,7 +2718,13 @@ async function syncLibrary(lib) {
         // so changedSince compares it with the file, and it is written
         const t0 = Date.now() - 1;
         let r;
-        try { r = await mergeStored(b, g, text); } catch (e) { console.warn(`${t.path} not taken in:`, e); continue; }
+        // not taken in: not written either, which would put this board's items over the file
+        try { r = await mergeStored(b, g, text); } catch (e) {
+          console.warn(`${t.path} not taken in:`, e);
+          later.add(t.id);
+          if (e.notABoard) unreadable(t, e);
+          continue;
+        }
         // opened meanwhile, here or in another tab, perhaps from the store as it was: not linked,
         // so that the next sync merges the file into that board's editor
         if (await isOpen(t.id)) { later.add(t.id); continue; }

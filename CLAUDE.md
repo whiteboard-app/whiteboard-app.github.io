@@ -358,7 +358,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   before it reads the board's items: a sync merges a file into a stored board only while no
   tab holds it (`isOpen`, asked before and after `mergeStored`, which writes the store behind
   that tab's editor), and a board whose file was not taken in is not written either; the next
-  sync tries again. A board merged so is linked with `at` from before the merge when the merge
+  sync tries again. So too a board whose file cannot be read as a board (damaged, or from a
+  newer version: `notABoard`, said once per version of the file): it is not synced, nor its
+  file written over, until the file is a board again. A board merged so is linked with `at` from before the merge when the merge
   kept changes from here, so that they are written. Deletions made while a sync runs are kept
   (`goneAfter`), and a path one board leaves and another takes is written, not deleted
   (`planPush`). After a save, a sync comes `LIB_AFTER_SAVE_MS` after the last one, and
