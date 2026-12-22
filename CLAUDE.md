@@ -110,7 +110,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   without bytes, when it cannot be halved further, or when it is too big: one from a file or
   a peer may claim any size (a small PNG can decode to gigabytes), and one over
   `MAX_PICTURE_SIDE` a side or `MAX_PICTURE_PIXELS` in all, or whose size cannot be read
-  (`pictureFits`), is never decoded: drawn as missing, left out of .pdf and .png.
+  (`pictureFits`), is never decoded: drawn as missing, left out of .pdf, .png and the slides'
+  .html. A picture file put on the board here is decoded once, to be made at most 4096 a side
+  (`MAX_SIDE`), unless it says it is huge (`insertable`).
 - LaTeX macros (`\newcommand`, `\renewcommand`) belong to the whole board: `collectMacros`
   (math.js) takes the definitions from its text boxes by z, then id (a later one wins), and
   every text box is drawn with them, on the board, in thumbnails and in files (`textXHTML`,
@@ -363,7 +365,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `LIB_SAVE_GAP_MS` after the last sync at the soonest. A board in the library cannot be
   unlinked (its file would come back as a second board). A board changed since its last sync is found by
   `updated` past the link's `at`, then by its fingerprint. Boards from the repository get
-  their file as their picture until opened.
+  their file as their picture until opened, written again here (`fileThumb`: only what was
+  read from it, without pictures too big to decode), never the file itself, which an <img>
+  would draw whole.
 
 ## Hosting
 

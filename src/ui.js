@@ -444,6 +444,13 @@ let thumbURLs = [];
 /** each tile of the library: what it is and what it is found by */
 const rowFind = new WeakMap();
 
+/**
+ * The image of thumbnail record `t`, if it may be shown. An .svg only if written here
+ * (`checked`, fileThumb): one kept before was a repository's file as it was, which might hold
+ * a picture too big to decode; that board gets its picture when opened.
+ */
+const thumbBlob = (t) => (t?.blob instanceof Blob && (t.blob.type !== 'image/svg+xml' || t.checked) ? t.blob : null);
+
 /** A board's picture: its image, or a blank of its surface while it has none. */
 function thumbEl(b, blob) {
   const box = document.createElement('span');
@@ -531,7 +538,7 @@ function boardTile(b, t) {
   open.title = `open “${b.name}”`;
   open.addEventListener('click', () => toggleBoards(false));
   const when = new Date(b.updated).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  open.append(thumbEl(b, t?.blob instanceof Blob ? t.blob : null), span('name', b.name), span('when', when), span('where', folder ? `in ${folder.replaceAll('/', ' › ')}` : 'in the library'));
+  open.append(thumbEl(b, thumbBlob(t)), span('name', b.name), span('when', when), span('where', folder ? `in ${folder.replaceAll('/', ' › ')}` : 'in the library'));
   const star = document.createElement('button');
   star.type = 'button';
   star.className = 'icon star';
@@ -1599,8 +1606,9 @@ const dataURL = (blob) => new Promise((resolve, reject) => {
 const boardLook = () => ({ name: meta.name, background: renderer.background, surface: surfaceOf() });
 
 /**
- * The pictures among `items` that are here, as data: URLs: asset id → URL. `drawn`: for an
- * .svg drawn here (.png), so without those too big to decode (pictureFits).
+ * The pictures among `items` that are here, as data: URLs: asset id → URL. `drawn`: for what
+ * a browser draws (an .svg made into a .png, the slides' .html), so without those too big to
+ * decode (pictureFits).
  */
 async function assetURLs(items, { drawn = false } = {}) {
   const assets = new Map();
@@ -1609,6 +1617,16 @@ async function assetURLs(items, { drawn = false } = {}) {
     if (blob && (!drawn || pictureFits(await blobPictureSize(blob)))) assets.set(id, await dataURL(blob));
   }
   return assets;
+}
+
+/**
+ * The picture in the library of a board read from a file (`data`, readBoardFile: its pictures
+ * kept here): the board written again, without the pictures too big to decode. Never the file
+ * itself: an <img> draws everything in it, and it may hold any picture, of any size.
+ */
+async function fileThumb(data) {
+  const look = { name: data.name, background: data.background, surface: data.surface };
+  return new Blob([toSVG(data.items, look, await assetURLs(data.items, { drawn: true }))], { type: 'image/svg+xml' });
 }
 
 /** The board as an .svg document, its pictures inside; `look`: as it was when `items` were taken. */
@@ -1706,7 +1724,7 @@ async function exportAs(kind, selection = false) {
     }
     if (kind === 'html') {
       if (selection || (!slides(items).length && !notebookOf(items))) return;
-      const html = await slideshowHTML(items, { name, surface: surfaceOf() }, await assetURLs(items), macros);
+      const html = await slideshowHTML(items, { name, surface: surfaceOf() }, await assetURLs(items, { drawn: true }), macros);
       download(new Blob([html], { type: 'text/html' }), fileName(name, 'html'));
       return;
     }
@@ -1753,7 +1771,7 @@ function presentInTab() {
   (async () => {
     try {
       await warnMissing(items, 'the slides');
-      html = await slideshowHTML(items, { name: meta.name, surface: surfaceOf() }, await assetURLs(items), macros);
+      html = await slideshowHTML(items, { name: meta.name, surface: surfaceOf() }, await assetURLs(items, { drawn: true }), macros);
     } catch (err) {
       failed = pictureError(err, 'the slides');
       toast(failed, 8000);
@@ -2693,7 +2711,7 @@ async function syncLibrary(lib) {
         conflicts += r.conflicts;
         const d = r.data;
         await setLink(t.id, { ...g, sha: t.sha, base: fingerprint(d.items), name: d.name, background: d.background, surface: d.surface, at: r.differs ? t0 : Date.now() });
-        await store.putThumb({ id: t.id, blob: new Blob([text], { type: 'image/svg+xml' }), find: findText(d.items), at: Date.now() }).catch(() => {});
+        await store.putThumb({ id: t.id, blob: await fileThumb(d), checked: true, find: findText(d.items), at: Date.now() }).catch(() => {});
       }
     }
     for (const id of pull.again) await setLink(id, { ...byId.get(id).github, sha: null });
@@ -2715,7 +2733,7 @@ async function syncLibrary(lib) {
       if (box) m.camera = fit(box, innerWidth, innerHeight);
       m.github = { ...lib, path: f.path, sha: f.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface, at: now };
       await store.saveChange(m, [], data.items.map(plain), { github: true, create: true, library: true });
-      await store.putThumb({ id: m.id, blob: new Blob([text], { type: 'image/svg+xml' }), find: findText(data.items), at: now }).catch(() => {});
+      await store.putThumb({ id: m.id, blob: await fileThumb(data), checked: true, find: findText(data.items), at: now }).catch(() => {});
     }
     // with the boards deleted while this sync ran
     setLibGone(goneAfter(goneBefore, pull.gone, libGone()));
@@ -3669,6 +3687,8 @@ function commitTextBox(old, fields) {
 // ---- pictures -----------------------------------------------------------------
 
 const MAX_SIDE = 4096;
+/** A picture file put on the board here: decoded once, then made at most MAX_SIDE a side. */
+const insertable = ({ width, height }) => Math.max(width, height) <= 32768 && width * height <= 2 ** 28;
 
 async function sha256(bytes) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -3688,6 +3708,10 @@ async function addImageFiles(files, at = null) {
     if (!IMAGE_TYPES.includes(f.type)) { toast(`${f.name || 'This file'} is not a PNG, JPEG, GIF or WebP picture.`); continue; }
     try {
       let blob = f;
+      // decoded whole before it is made smaller: one that says it is huge (a few hundred KB of
+      // PNG can say 40000 × 40000) is not decoded at all
+      const size = await blobPictureSize(blob);
+      if (size && !insertable(size)) { toast(`${f.name || 'This picture'} is too big (${size.width} × ${size.height}).`); continue; }
       let bmp = await createImageBitmap(blob);
       if (Math.max(bmp.width, bmp.height) > MAX_SIDE) {
         // very big pictures are made smaller (a board is not a photo archive)
